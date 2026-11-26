@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10191c">
+  <title>Atlas anatomic 3D</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./atlas.mjs"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-atlas" viewBox="0 0 24 24"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5Z M3 8l9 5 9-5 M12 13v8 M7.5 5.5l9 5"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="icon-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 0 1 5.1.5c0 1.6-2.6 2.3-2.6 3.8 M12 16.5h.01"/></symbol>
+    <symbol id="icon-reset" viewBox="0 0 24 24"><path d="M5 10a7.5 7.5 0 1 1 .8 6.8 M5 5v5h5"/></symbol>
+    <symbol id="icon-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5"/></symbol>
+    <symbol id="icon-section" viewBox="0 0 24 24"><path d="M4 5h16v14H4z M4 15l16-6 M12 3v5 M12 16v5"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="icon-fit" viewBox="0 0 24 24"><path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="icon-pan" viewBox="0 0 24 24"><path d="M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M18 6 6 18"/></symbol>
+    <symbol id="icon-angle" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="icon-focal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3"/></symbol>
+    <symbol id="icon-swap" viewBox="0 0 24 24"><path d="M4 8h15l-4-4 M20 16H5l4 4"/></symbol>
+  </svg>
+  <header class="masthead">
+    <div class="brand">
+      <div class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#icon-atlas"/></svg></div>
+      <h1>Atlas anatomic <span>3D</span></h1>
+    </div>
+    <nav class="head-actions" aria-label="Atlas">
+      <button class="quiet action-help" id="helpButton" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-help"/></svg><span>Ajutor</span></button>
+      <button class="quiet reset-button" id="resetButton" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg><span>Resetează atlasul</span></button>
+    </nav>
+  </header>
+
+  <main class="workspace">
+    <section class="visual-column" aria-label="Vizualizare anatomică">
+      <div id="stage" class="stage">
+        <div id="scene" class="scene" aria-label="Model anatomic interactiv în trei dimensiuni"></div>
+        <div class="stage-overlay">
+          <div class="view-controls" aria-label="Vederi anatomice">
+            <button type="button" data-view="front" aria-pressed="true" disabled>Anterior</button>
+            <button type="button" data-view="back" aria-pressed="false" disabled>Posterior</button>
+            <button type="button" data-view="left" aria-pressed="false" disabled>Stânga</button>
+            <button type="button" data-view="right" aria-pressed="false" disabled>Dreapta</button>
+          </div>
+          <div id="sliceBadge" class="slice-badge" aria-live="polite" hidden></div>
+          <div id="orientation" class="orientation" aria-hidden="true" hidden>
+            <svg width="84" height="84" viewBox="0 0 84 84">
+              <circle cx="42" cy="42" r="29" class="axis-ring"/>
+              <g id="axisX"><line x1="42" y1="42"/><text dominant-baseline="central" text-anchor="middle">S</text></g>
+              <g id="axisY"><line x1="42" y1="42"/><text dominant-baseline="central" text-anchor="middle">Sup</text></g>
+              <g id="axisZ"><line x1="42" y1="42"/><text dominant-baseline="central" text-anchor="middle">A</text></g>
+            </svg>
+          </div>
+          <div id="sceneNotice" class="scene-notice" aria-live="polite"><span class="loading-mark" aria-hidden="true"></span><span>Se încarcă modelul anatomic…</span></div>
+          <div class="viewport-actions" aria-label="Comenzi de navigare 3D">
+            <button type="button" id="panButton" title="Deplasare cu un deget" aria-label="Deplasare cu un deget" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#icon-pan"/></svg></button>
+            <button type="button" id="zoomInButton" title="Mărește" aria-label="Mărește" disabled><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
+            <button type="button" id="zoomOutButton" title="Micșorează" aria-label="Micșorează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
+            <button type="button" id="fitButton" title="Încadrează" aria-label="Încadrează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-fit"/></svg></button>
+          </div>
+          <div id="selectionBar" class="selection-bar" hidden>
+            <span id="selectionDot" class="category-dot"></span>
+            <div class="selection-text">
+              <strong id="selectionName"></strong>
+              <span id="selectionDetail"></span>
+            </div>
+            <button type="button" class="selection-isolate" id="isolateButton">Izolează</button>
+            <button type="button" class="icon-only" id="clearButton" title="Șterge selecția" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+          </div>
+          <p id="gestureHint" class="gesture-hint" hidden><span>Un deget: rotește</span><span>Două degete: mărește sau deplasează</span></p>
+        </div>
+      </div>
+
+      <section class="tool-panel" aria-label="Disecție și secțiuni">
+        <div class="tool-nav" role="tablist" aria-label="Instrumente anatomice">
+          <button type="button" id="depthTab" role="tab" aria-selected="true" aria-controls="depthPanel" disabled><svg class="icon" aria-hidden="true"><use href="#icon-layers"/></svg>Disecție</button>
+          <button type="button" id="sectionTab" role="tab" aria-selected="false" aria-controls="sectionPanel" tabindex="-1" disabled><svg class="icon" aria-hidden="true"><use href="#icon-section"/></svg>Secțiuni<span id="sectionIndicator" class="active-indicator" hidden></span></button>
+        </div>
+        <div class="tool-body" id="depthPanel" role="tabpanel" aria-labelledby="depthTab">
+          <div class="tool-reading"><label for="depthRange">Profunzime</label><output id="depthValue" for="depthRange">—</output></div>
+          <input id="depthRange" class="controlled-range" type="range" min="0" max="4" value="0" aria-label="Profunzimea disecției" disabled>
+          <div class="range-ends"><span>Superficial</span><span>Profund</span></div>
+        </div>
+        <div class="tool-body section-tools" id="sectionPanel" role="tabpanel" aria-labelledby="sectionTab" hidden>
+          <div class="section-top">
+            <div class="section-modes" role="group" aria-label="Planul anatomic">
+              <button type="button" data-section="off" aria-pressed="true">Oprit</button>
+              <button type="button" data-section="axial" aria-pressed="false">Axial</button>
+              <button type="button" data-section="sagittal" aria-pressed="false">Sagital</button>
+              <button type="button" data-section="coronal" aria-pressed="false">Coronal</button>
+            </div>
+            <div class="section-actions">
+              <button class="slice-toggle" type="button" id="sliceButton" aria-pressed="false" disabled>Felie 2D</button>
+              <button class="icon-only" type="button" id="alignButton" title="Privește perpendicular pe plan" aria-label="Privește perpendicular pe plan" disabled><svg class="icon" aria-hidden="true"><use href="#icon-focal"/></svg></button>
+              <button class="icon-only" type="button" id="flipButton" title="Inversează partea păstrată" aria-label="Inversează partea păstrată" disabled><svg class="icon" aria-hidden="true"><use href="#icon-swap"/></svg></button>
+            </div>
+          </div>
+          <div class="tool-reading"><label for="sectionRange">Poziția planului</label><output id="sectionPosition" for="sectionRange">—</output></div>
+          <input id="sectionRange" class="controlled-range" type="range" min="0" max="100" value="50" step="0.5" aria-label="Poziția planului de secțiune" disabled>
+          <div class="range-ends"><span id="sectionStart"></span><span id="sectionEnd"></span></div>
+        </div>
+      </section>
+    </section>
+
+    <aside class="catalog" aria-labelledby="catalogHeading">
+      <div class="catalog-intro">
+        <h2 id="catalogHeading">Structuri</h2>
+        <form id="searchForm" class="search-box" role="search">
+          <label class="sr-only" for="structureSearch">Caută o structură anatomică</label>
+          <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+          <input type="search" id="structureSearch" placeholder="Caută o structură…" autocomplete="off" spellcheck="false" disabled>
+        </form>
+      </div>
+      <section class="filters" aria-label="Filtre anatomice">
+        <div class="subhead"><h3>Sisteme</h3><button type="button" id="allCategories" class="link-button" disabled>Arată toate</button></div>
+        <div class="system-grid" id="systemGrid"></div>
+      </section>
+      <section class="results" aria-labelledby="resultsHeading">
+        <div class="subhead results-header"><h3 id="resultsHeading">Catalog</h3><span id="catalogCount" aria-live="polite">Se încarcă…</span></div>
+        <div class="result-scroll" id="resultScroll">
+          <ul id="resultList" class="result-list"></ul>
+          <button type="button" id="moreButton" class="more-button" hidden>Arată mai multe</button>
+          <p id="emptyResults" class="empty-results" hidden></p>
+        </div>
+      </section>
+      <footer class="catalog-footer">
+        <p id="visibleCount">Modelul se încarcă…</p>
+        <a href="./assets/CREDITE.txt" target="_blank" rel="noopener">Credite</a>
+      </footer>
+    </aside>
+  </main>
+
+  <dialog class="help-dialog" id="helpDialog" aria-labelledby="helpHeading">
+    <div class="dialog-top">
+      <h2 id="helpHeading">Cum explorezi atlasul</h2>
+      <button type="button" id="helpClose" class="icon-only" aria-label="Închide"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </div>
+    <dl>
+      <dt>Rotește și deplasează</dt><dd>Trage cu un deget pentru a roti. Mișcă două degete împreună pentru a deplasa modelul și apropie-le sau depărtează-le pentru a schimba mărirea. Butonul Deplasare activează mutarea cu un deget.</dd>
+      <dt>Selectează și izolează</dt><dd>Atinge modelul sau caută în catalog. Folosește Izolează pentru a vedea separat structura selectată și Încadrează pentru a o aduce în prim-plan.</dd>
+      <dt>Disecție</dt><dd>Mută glisorul spre Profund pentru a ascunde succesiv straturile de la suprafață.</dd>
+      <dt>Secțiuni</dt><dd>Alege planul și deplasează-l prin model. Folosește ținta pentru vederea perpendiculară și săgețile pentru a inversa partea păstrată. Linia deschisă la culoare urmărește intersecția modelului cu planul. În Felie 2D, contururile închise sunt umplute în culoarea structurii.</dd>
+    </dl>
+    <a href="./assets/CREDITE.txt" target="_blank" rel="noopener">Surse și licențe</a>
+  </dialog>
+</body>
+</html>

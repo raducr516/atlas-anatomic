@@ -1,0 +1,21 @@
+ATLAS ANATOMIC 3D • Model și nomenclatură
+
+Z-Anatomy — The libre 3D atlas of anatomy — CC BY-SA 4.0
+Gauthier Kervyn și colaboratorii Z-Anatomy
+https://github.com/Z-Anatomy/Models-of-human-anatomy
+Versiunea sursă 7be0bfc49409b45fda74bf86fc13086fad0f4df2, Z-Anatomy.zip / Startup.blend.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+BodyParts3D — The Database Center for Life Science — CC BY-SA 2.1 Japan
+Modelul original, Kousaku Okubo și colaboratorii.
+https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html
+https://creativecommons.org/licenses/by-sa/2.1/jp/
+
+Adaptări pentru acest atlas
+Corpul masculin adult este reorientat cu Y superior, X spre stânga anatomică și Z anterior. Au fost convertite și simplificate suprafețele, păstrate ramificațiile vasculare și nervoase și reunite regiunile cutanate. Catalogul adaugă denumiri românești uzuale, niveluri didactice de profunzime și grupuri articulare. Sunt păstrate denumirile sursă în engleză și, unde sunt disponibile, în latină.
+
+Profunzimea este atribuită întregii structuri folosind grupele anatomice, relațiile regionale și distanța față de tegument. Un nerv sau vas care traversează mai multe planuri apare la un singur nivel. La articulațiile grupate, selecția pornește de la capsulă, iar izolarea include componentele articulare disponibile pe aceeași parte a corpului. Secțiunile geometrice sunt calculate din triunghiurile structurilor vizibile.
+
+Geometria și adaptarea catalogului se distribuie potrivit licențelor sursă. Autorii Z-Anatomy creditează și „Brainder” și „White matter” de la University of Washington, „Cranial Nerves and Foramina” de la University of Dundee, CAHID (CC BY 4.0), „Anatomy of the Inner Ear” de la University of Dundee School of Medicine (CC BY-NC-SA 4.0) și modelul „Kidney” de Lissie Cowley (CC BY-NC 4.0). Restricțiile specifice materialelor respective se păstrează. Lista originală de atribuiri este în LICENTA-Z-ANATOMY.txt, alături de acest fișier.
+
+Three.js și OrbitControls — autorii three.js, licența MIT. Textul integral se află în vendor/THREE-LICENSE.txt.
