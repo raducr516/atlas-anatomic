@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#10191c">
+  <meta name="theme-color" content="#0a0d10">
+  <meta name="description" content="Atlas anatomic 3D gratuit, în limba română: corp masculin și feminin, descrieri pentru fiecare structură și trimiteri la planșele Netter.">
   <title>Atlas anatomic 3D</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./atlas.mjs"></script>
@@ -30,6 +31,10 @@
       <div class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#icon-atlas"/></svg></div>
       <h1>Atlas anatomic <span>3D</span></h1>
     </div>
+    <div class="body-switch" role="group" aria-label="Corpul afișat">
+      <button type="button" data-body="m" aria-pressed="true">Bărbat</button>
+      <button type="button" data-body="f" aria-pressed="false">Femeie</button>
+    </div>
     <nav class="head-actions" aria-label="Atlas">
       <button class="quiet action-help" id="helpButton" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-help"/></svg><span>Ajutor</span></button>
       <button class="quiet reset-button" id="resetButton" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg><span>Resetează atlasul</span></button>
@@ -47,6 +52,7 @@
             <button type="button" data-view="left" aria-pressed="false" disabled>Stânga</button>
             <button type="button" data-view="right" aria-pressed="false" disabled>Dreapta</button>
           </div>
+          <div id="readout" class="readout readout-tr" aria-hidden="true"></div>
           <div id="sliceBadge" class="slice-badge" aria-live="polite" hidden></div>
           <div id="orientation" class="orientation" aria-hidden="true" hidden>
             <svg width="84" height="84" viewBox="0 0 84 84">
@@ -116,6 +122,7 @@
           <input type="search" id="structureSearch" placeholder="Caută o structură…" autocomplete="off" spellcheck="false" disabled>
         </form>
       </div>
+      <section id="infoPanel" class="info" aria-labelledby="infoName" aria-live="polite" hidden></section>
       <section class="filters" aria-label="Filtre anatomice">
         <div class="subhead"><h3>Sisteme</h3><button type="button" id="allCategories" class="link-button" disabled>Arată toate</button></div>
         <div class="system-grid" id="systemGrid"></div>
@@ -146,6 +153,7 @@
       <dt>Disecție</dt><dd>Mută glisorul spre Profund pentru a ascunde succesiv straturile de la suprafață.</dd>
       <dt>Secțiuni</dt><dd>Alege planul și deplasează-l prin model. Folosește ținta pentru vederea perpendiculară și săgețile pentru a inversa partea păstrată. Linia deschisă la culoare urmărește intersecția modelului cu planul. În Felie 2D, contururile închise sunt umplute în culoarea structurii.</dd>
     </dl>
+    <p>Descrierile sunt redactate original, după informațiile din Frank H. Netter, <i>Atlas de anatomie a omului</i>, ediția a 3-a. Numerele de planșă te trimit la atlasul tipărit. Modelul 3D: Z-Anatomy (CC BY-SA 4.0); organele pelvine feminine: Human Reference Atlas (CC BY 4.0).</p>
     <a href="./assets/CREDITE.txt" target="_blank" rel="noopener">Surse și licențe</a>
   </dialog>
 </body>

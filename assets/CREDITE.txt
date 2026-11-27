@@ -19,3 +19,12 @@ Profunzimea este atribuită întregii structuri folosind grupele anatomice, rela
 Geometria și adaptarea catalogului se distribuie potrivit licențelor sursă. Autorii Z-Anatomy creditează și „Brainder” și „White matter” de la University of Washington, „Cranial Nerves and Foramina” de la University of Dundee, CAHID (CC BY 4.0), „Anatomy of the Inner Ear” de la University of Dundee School of Medicine (CC BY-NC-SA 4.0) și modelul „Kidney” de Lissie Cowley (CC BY-NC 4.0). Restricțiile specifice materialelor respective se păstrează. Lista originală de atribuiri este în LICENTA-Z-ANATOMY.txt, alături de acest fișier.
 
 Three.js și OrbitControls — autorii three.js, licența MIT. Textul integral se află în vendor/THREE-LICENSE.txt.
+
+Corp feminin — organe pelvine și sân
+Kristen Browne și Heidi Schlehlein (2023), 3D Reference Organ Set for Female v1.5, HuBMAP / Human Reference Atlas.
+DOI: 10.48539/HBM352.BTSQ.586 — licență CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Modificări: selecție de organe, aliniere la scheletul Z-Anatomy, denumiri în română. Detalii: female/CREDITE-HRA.txt
+
+Descrieri
+Texte originale, redactate după informațiile din Frank H. Netter, „Atlas de anatomie a omului”, ediția a 3-a (ed. în limba română).
+Nu sunt reproduse imagini sau texte din atlas; numerele de planșă sunt doar trimiteri pentru studiu.

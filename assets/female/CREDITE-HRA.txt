@@ -1,0 +1,31 @@
+ATLAS ANATOMIC 3D • Corp feminin • Credite pentru organele adăugate
+
+Human Reference Atlas (HRA) — 3D Reference Object Library, modelul feminin unificat
+„3D Reference Organ for Female United” (3d-vh-f-united, versiunea HRA v2.0)
+Kristen Browne și Heidi Schlehlein, 2023. HuBMAP / Human Reference Atlas.
+DOI: https://doi.org/10.48539/HBM352.BTSQ.586
+Fișier sursă: https://github.com/hubmapconsortium/ccf-releases/blob/main/v2.0/models/3d-vh-f-united.glb.7z
+Licență: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Structuri preluate din HRA (marcate cu "source": "HRA" în catalog.json):
+uter (fund, corp, istm, col), vagin și fornix vaginal, ovare, trompe uterine (ampulă, istm,
+infundibul, fimbrii), vezica urinară feminină (cu trigonul și colul vezical), porțiunea pelvină
+a ureterelor, ligamentul larg, mezovar, mezosalpinge, ligamentele proprii și suspensoare ale
+ovarului, ligamentele cardinale, uterosacrate și rotunde, arterele și venele uterine, glanda
+mamară (țesut adipos, lobi, ducte și sinusuri lactifere, areolă, mamelon, tuberculi areolari,
+ligamentele suspensoare Cooper).
+
+Modificări (permise de CC BY 4.0, efectuate pentru acest atlas):
+- Organele pelvine au fost transformate rigid cu scară uniformă (similaritate), obținută prin
+  alinierea ICP a pelvisului osos HRA (ilion, ischion, pubis, sacru, coccis) pe oasele coxale,
+  sacrul și coccisul Z-Anatomy. Glanda mamară a fost aliniată separat, pe plămâni, apoi
+  deplasată 6 mm anterior pentru a se sprijini pe mușchiul pectoral mare.
+- Suprafețele au fost simplificate (decimare), normalele recalculate, denumiri românești adăugate.
+- Ureterele pelvine HRA au fost curbate lin pentru a continua ureterele Z-Anatomy.
+- Partea stângă/dreaptă este stabilită geometric (în sursă, ligamentele rotunde au etichetele inversate).
+
+Restul corpului provine din Z-Anatomy (CC BY-SA 4.0) — vezi ../CREDITE.txt și ../LICENTA-Z-ANATOMY.txt.
+Din modelul masculin Z-Anatomy au fost eliminate organele genitale masculine, vasele testiculare,
+uretra masculină și vezica urinară; tegumentul a fost modificat în regiunea genitală externă.
+Licența HRA nu implică aprobarea acestui atlas de către autori sau HuBMAP.

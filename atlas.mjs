@@ -24,6 +24,16 @@ const state = {
   query: '',
   limit: PAGE_SIZE,
 };
+const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
+const BODY_BASE = BODY === 'f' ? 'female/' : '';
+const DETAIL_LABELS = {
+  origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
+  actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
+  raporturi: 'Raporturi', teritoriu: 'Teritoriu', ramuri: 'Ramuri', functie: 'Funcție',
+  clinic: 'Aplicație clinică', traiect: 'Traiect', rol: 'Rol', tip: 'Tip', atasamente: 'Atașamente',
+  structura: 'Structură', drenaj: 'Drenaj', continut: 'Conținut', fixare: 'Mijloace de fixare', 'drenaj limfatic': 'Drenaj limfatic',
+};
+let descriptions = { items: {}, byEnglish: {} };
 let catalog, viewer, sortedRows, rowById, searchIndexes, availableCategories, initialDepth;
 let visible = new Set();
 let matches = [];
@@ -172,6 +182,7 @@ function applyGeometry() {
   if (state.section !== 'off') updateSection();
   updateFilterUI();
   updateDepth();
+  updateReadout();
   updateSelection();
   $('visibleCount').textContent = rows.length === 1
     ? '1 structură vizibilă'
@@ -215,8 +226,79 @@ function updateCatalogSelection() {
   }
 }
 
+function describe(entry) {
+  return descriptions.items?.[entry.id] || descriptions.byEnglish?.[entry.english] || null;
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderInfo(entry) {
+  const panel = $('infoPanel');
+  panel.hidden = !entry;
+  if (!entry) return;
+  const info = describe(entry);
+  const head = element('div', 'info-head');
+  const kind = element('div', 'info-kind');
+  const dot = span('', 'category-dot');
+  dot.style.setProperty('--category', colorFor(entry));
+  kind.append(dot, document.createTextNode(categoryTitle(entry) + (entry.side ? ' · ' + entry.side : '')));
+  const title = element('h2', '', structureName(entry));
+  title.id = 'infoName';
+  const close = element('button', 'icon-only');
+  close.type = 'button';
+  close.title = 'Închide fișa';
+  close.setAttribute('aria-label', 'Închide fișa');
+  close.append(icon('close'));
+  close.addEventListener('click', () => $('clearButton').click());
+  head.append(kind, close, title);
+  const latin = entry.latin && entry.latin !== structureName(entry) ? entry.latin : entry.english;
+  if (latin) head.append(element('p', 'info-latin', latin));
+  panel.replaceChildren(head);
+  if (!info) {
+    panel.append(element('p', 'info-empty', 'Fișa acestei structuri nu este încă redactată. Caută-o în indexul atlasului Netter după denumirea latină.'));
+    return;
+  }
+  if (info.text) panel.append(element('p', 'info-text', info.text));
+  const rows = Object.entries(info.details || {}).filter(([, value]) => value);
+  if (rows.length) {
+    const list = element('dl', 'info-details');
+    for (const [key, value] of rows) {
+      list.append(element('dt', '', DETAIL_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1)));
+      list.append(element('dd', '', Array.isArray(value) ? value.join(', ') : String(value)));
+    }
+    panel.append(list);
+  }
+  if (info.plates?.length) {
+    const plates = element('div', 'info-plates');
+    plates.append(element('span', 'info-plates-label', 'Netter, planșele'));
+    for (const plate of info.plates) plates.append(element('span', 'plate', String(plate)));
+    panel.append(plates);
+  }
+  panel.append(element('p', 'info-source', 'Text original, redactat după Netter, Atlas de anatomie a omului, ed. a 3-a.'));
+  panel.scrollTop = 0;
+}
+
+function updateReadout() {
+  const lines = [
+    ['Corp', BODY === 'f' ? 'feminin' : 'masculin'],
+    ['Strat', catalog.layers[state.depth]],
+    ['Plan', state.section === 'off' ? '—' : sectionModes[state.section].label + ' ' + percentLabel.format(state.positions.get(state.section)) + '%'],
+  ];
+  $('readout').replaceChildren(...lines.map(([key, value]) => {
+    const line = element('div');
+    line.append(document.createTextNode(key + ' '), element('b', '', value));
+    return line;
+  }));
+}
+
 function updateSelection() {
   const entry = rowById.get(state.selected);
+  renderInfo(entry);
   $('selectionBar').hidden = !entry;
   $('gestureHint').hidden = Boolean(entry);
   if (entry) {
@@ -275,6 +357,7 @@ function updateSection() {
   $('sectionEnd').textContent = mode.positive;
   const bounds = isolatedBounds || catalog.bounds;
   viewer.setSection(mode.axis, sectionPosition(bounds, mode.axis, percent), state.sign, bounds);
+  updateReadout();
   if (state.slice) $('sliceBadge').textContent = 'Felie 2D · ' + mode.label;
 }
 
@@ -467,7 +550,7 @@ function waitFrame() {
 }
 
 async function getAsset(path, binary = false, optional = false) {
-  const response = await fetch('./assets/' + path);
+  const response = await fetch('./assets/' + (['catalog.json', 'positions.bin', 'normals.bin'].includes(path) ? BODY_BASE : '') + path);
   if (!response.ok) {
     if (optional) return null;
     throw new Error('Fișierul ' + path + ' nu este disponibil.');
@@ -485,7 +568,11 @@ async function start() {
       getAsset('catalog.json'),
       getAsset('positions.bin', true),
       getAsset('normals.bin', true, true).catch(() => null),
-    ]);
+      getAsset('descriptions.json', false, true).catch(() => null),
+    ]).then(([meta, pos, norm, text]) => {
+      if (text) descriptions = text;
+      return [meta, pos, norm];
+    });
     validateCatalog(metadata, data);
     showNotice('Se pregătește scena 3D…', false, true);
     await waitFrame();
@@ -517,6 +604,18 @@ async function start() {
     $('visibleCount').textContent = 'Model indisponibil';
   }
 }
+
+for (const button of document.querySelectorAll('[data-body]')) {
+  button.setAttribute('aria-pressed', String(button.dataset.body === BODY));
+  button.addEventListener('click', () => {
+    if (button.dataset.body === BODY) return;
+    const url = new URL(location.href);
+    if (button.dataset.body === 'f') url.searchParams.set('corp', 'femeie');
+    else url.searchParams.delete('corp');
+    location.assign(url);
+  });
+}
+if (BODY === 'f') document.title = 'Atlas anatomic 3D · corp feminin';
 
 $('helpButton').addEventListener('click', () => $('helpDialog').showModal());
 $('helpClose').addEventListener('click', () => $('helpDialog').close());
