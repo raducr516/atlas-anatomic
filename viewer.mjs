@@ -87,7 +87,7 @@ const fragmentShade = /* glsl */ `
     vec3 albedo = toLinear(definition.rgb);
     vec4 shape = texelFetch(shapes, cell, 0);
     Surface s = tissue(kind, vPosition, axis, shape, strength, albedo, rough);
-    float bumpScale = kind == 1 ? .00035 : kind == 2 ? .0006 : .0003;
+    float bumpScale = kind == 1 ? .00035 : kind == 2 || kind == 15 ? .0006 : kind == 14 ? .0005 : .0003;
     if (s.height != 0.0) n = bumpNormal(vView, n, s.height * bumpScale);
     vec3 worldN = transpose(mat3(viewMatrix)) * n;
 

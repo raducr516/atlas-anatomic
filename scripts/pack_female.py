@@ -18,7 +18,8 @@ from female_fill import fill
 from female_glb import Glb
 from female_limb_fit import fit_limb, inside_skin, tuck
 from female_names import ALIASES, ENGLISH_BY_NODE, GROUPS, LEGACY_IDS, MUSCLE_ENGLISH, TERMS
-from female_vulva import Landmarks, Vulva, remodel_vagina
+from female_pelvis import LANDMARK_NODES, Pelvis, REPLACED as PELVIS_REPLACED
+from female_vulva import Landmarks, Vulva
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,8 +46,9 @@ SOURCES = {
         'license': 'CC BY 4.0',
     },
     MODELLED: {
-        'label': 'Modelat pentru acest atlas (scripts/female_vulva.py): organe genitale externe, uretra '
-                 'feminină și mușchii perineului superficial, după reperele corpului HRA',
+        'label': 'Modelat pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py): organe '
+                 'genitale externe și interne, vezica urinară, ureterele, uretra feminină, canalul anal și '
+                 'mușchii perineului și ai diafragmei pelvine, după reperele corpului HRA',
         'url': '',
         'license': 'CC BY 4.0',
     },
@@ -418,6 +420,15 @@ def add_hra(writer, glb, source, terminology, groups, replaced, edits=None):
             groups[source, raw].append(row)
 
 
+def hra_meshes(glbs, names):
+    meshes = {}
+    for glb in glbs:
+        for node, path, transform in glb.scene():
+            if 'mesh' in node and path[-1][1] in names and path[-1][1] not in meshes:
+                meshes[path[-1][1]] = glb.mesh(node, transform)
+    return meshes
+
+
 def female_landmarks(hra, supplement):
     meshes = {}
     for glb in (hra, supplement):
@@ -453,6 +464,41 @@ def add_vulva(writer, terminology, vulva):
         row = terminology.record(english, 'organ', None, source=MODELLED, raw=f'modelat:{slug(english)}')
         row['sourceOrgan'] = 'Vulva'
         writer.group(row, members)
+
+
+PELVIS_GROUPS = (
+    ('Cervix of uterus', None, ('Vaginal part of cervix', 'Supravaginal part of cervix'), 'Uterus'),
+    ('Uterus', None, ('Vaginal part of cervix', 'Supravaginal part of cervix', 'Isthmus of uterus', 'Body of uterus',
+                      'Fundus of uterus'), 'Uterus'),
+    ('Uterine tube', 'r', ('Isthmus of uterine tube', 'Ampulla of uterine tube', 'Infundibulum of uterine tube',
+                           'Fimbria of uterine tube', 'Abdominal ostium of uterine tube'), 'Uterine tube'),
+    ('Uterine tube', 'l', ('Isthmus of uterine tube', 'Ampulla of uterine tube', 'Infundibulum of uterine tube',
+                           'Fimbria of uterine tube', 'Abdominal ostium of uterine tube'), 'Uterine tube'),
+    ('Urinary bladder', None, ('Apex of urinary bladder', 'Body of urinary bladder', 'Fundus of urinary bladder',
+                               'Neck of urinary bladder', 'Trigone of urinary bladder', 'Ureteral orifice'),
+     'Urinary bladder'),
+    ('Levator ani', None, ('Pubococcygeus muscle', 'Iliococcygeus muscle', 'Puborectalis muscle'), 'Pelvic floor'),
+)
+
+
+def add_pelvis(writer, terminology, pelvis):
+    """Modelled internal genital organs, bladder, ureters, anal canal and pelvic floor (female_pelvis.py)."""
+    rows = []
+    for part in pelvis.build():
+        english, side = part['english'], part['side']
+        row = terminology.record(english, part['category'], side, source=MODELLED, raw=f'modelat:{slug(english)}')
+        row['sourceOrgan'] = part['organ'] or 'Pelvis'
+        row['depth'] = part['depth']
+        if writer.emit(row, part['points'], part['faces']):
+            rows.append(row)
+    for english, side, names, organ in PELVIS_GROUPS:
+        side_title = SIDE_TITLES.get(side)
+        members = [row for row in rows if row['english'] in names and (side is None or row.get('side') == side_title)]
+        if len(members) > 1:
+            row = terminology.record(english, 'muscle' if organ == 'Pelvic floor' else 'organ', side,
+                                     source=MODELLED, raw=f'modelat:{slug(english)}')
+            row['sourceOrgan'] = organ
+            writer.group(row, members)
 
 
 def add_groups(writer, terminology, groups):
@@ -540,15 +586,20 @@ def main():
     # The HRA skin has a smooth crotch: sculpt the vulva into it (still one closed surface).
     vulva = Vulva(skin_surface, female_landmarks(hra, supplement))
     skin_surface = vulva.skin
-    edits = {'VH_F_skin': lambda *_: vulva.skin, 'VH_F_vagina': lambda V, F: remodel_vagina(vulva, V, F)}
+    # Internal genital organs, bladder, ureters, pelvic floor: rebuilt on the same landmarks.
+    pelvis = Pelvis(vulva, hra_meshes((hra, supplement), LANDMARK_NODES))
+    edits = {'VH_F_skin': lambda *_: vulva.skin, 'VH_F_rectum': pelvis.rectum_edit,
+             'VH_F_left_uterine_artery': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_artery': pelvis.uterine_vessel_edit,
+             'VH_F_left_uterine_vein': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_vein': pelvis.uterine_vessel_edit}
     terminology = Terminology(read_json(ROOT / 'assets/catalog.json'),
                               read_json(ROOT / 'assets/descriptions.json'))
     groups = defaultdict(list)
-    replaced = set()
+    replaced = set(PELVIS_REPLACED)
     with (args.output / 'positions.bin').open('wb') as positions, (args.output / 'normals.bin').open('wb') as normals:
         writer = Writer(args.output / 'catalog.json', positions, normals, skin, skin_surface)
         add_hra(writer, hra, HRA_110, terminology, groups, replaced, edits)
         add_vulva(writer, terminology, vulva)
+        add_pelvis(writer, terminology, pelvis)
         add_hra(writer, supplement, HRA_15, terminology, groups, replaced)
         add_muscles(writer, args.source_dir, terminology, skin)
         if args.bones:

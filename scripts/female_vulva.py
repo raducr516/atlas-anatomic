@@ -746,8 +746,9 @@ class Vulva:
             path = self.deep(tb, u, h)
             width = (.1 + .24 * smoothstep(0, .55, s)) * CM
             tall = (.12 + .43 * smoothstep(0, .6, s)) * CM
-            self.add('Bulb of vestibule', 'organ',
-                     *tapered(path, tall, width, self.frame.inward(tb[:1])[0], ends=(.3, .5)), side=side)
+            bulb = tapered(path, tall, width, self.frame.inward(tb[:1])[0], 22, ends=(.3, .5))
+            self.add('Bulb of vestibule', 'organ', *_lobulate(*bulb, .045 * CM, .0028, seed=7 if side == 'r' else 9),
+                     side=side)
             gland = self.deep(self.t_vo + 1.05 * CM, sign * .8, FLOOR_H + .45)[0]
             axes = np.array([self.frame.along(self.t_vo + 1.05 * CM)[0], [1., 0, 0], self.frame.inward(self.t_vo)[0]])
             axes[2] = normalize(np.cross(axes[0], axes[1]))
@@ -847,6 +848,14 @@ class Vulva:
         self.vaginal_orifice = (self.t_vo, hole)
 
 
+def _lobulate(V, F, amplitude, scale, seed=0):
+    """Small lobules on a closed surface: displacement along the normals by smooth noise."""
+    from female_pelvis import noise3
+    n = vertex_normals(V, F)
+    bump = np.abs(noise3(V, scale, seed)) * .7 + noise3(V, scale * .45, seed + 1) * .3
+    return V + n * (amplitude * bump)[:, None], F
+
+
 def _rings_mesh(rings):
     """Closed mesh from stacked rings (M, K, 3), capped at both ends."""
     M, K = rings.shape[:2]
@@ -871,93 +880,3 @@ def _components(F, count):
     edges = np.concatenate([F[:, [0, 1]], F[:, [1, 2]]])
     graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(count, count))
     return connected_components(graph, directed=False)[1]
-
-
-def remodel_vagina(vulva, V, F, cut=-.030, rings=12, K=56):
-    """Open the lower end of the HRA vagina (two nested walls, closed below) onto the vestibule.
-
-    Both walls are cut at `cut` (m); a lofted lower third leads them down and slightly forward to
-    the introitus on the vestibule floor, where the walls join in a rounded rim.
-    """
-    import igl
-    V, F = np.asarray(V, 'f8'), np.asarray(F, 'i8')
-    label = _components(F, len(V))
-    sizes = [np.ptp(V[label == c], axis=0).prod() for c in range(label.max() + 1)]
-    outer_label = int(np.argmax(sizes))
-    keep = V[F].mean(1)[:, 1] >= cut
-    F = F[keep]
-    t0 = vulva.t_vo
-    e_t = vulva.frame.along([t0])[0]
-    e_u = np.array([1., 0, 0])
-    inward = vulva.frame.inward([t0])[0]
-    theta = np.linspace(0, 2 * np.pi, K, endpoint=False)
-
-    def end_ring(a, b, lift):
-        t = t0 + a * CM * np.cos(theta)
-        u = b * CM * np.sin(theta)
-        return vulva.deep(t, u / CM, vulva.floor_h(t) + lift)
-
-    ends = {'outer': end_ring(*VAGINAL_WALL, .1), 'inner': end_ring(*VAGINAL_LUMEN, .1)}
-    lip = end_ring((VAGINAL_WALL[0] + VAGINAL_LUMEN[0]) / 2, (VAGINAL_WALL[1] + VAGINAL_LUMEN[1]) / 2, -.04)
-    orifice = end_ring(.001, .001, .1).mean(0)
-    loops = boundary_loops(F)
-    new_points, new_faces, end_index = [], [], {}
-    count = len(V)
-    for loop in loops:
-        if V[loop, 1].mean() > cut + .01:
-            continue                                          # the open top, joined to the fornix
-        which = 'outer' if label[loop[0]] == outer_label else 'inner'
-        P = V[loop]
-        c0 = P.mean(0)
-        rel = P - c0
-        area = np.sum(np.cross(rel, np.roll(rel, -1, axis=0)) @ np.cross(e_t, e_u))
-        if area < 0:
-            loop, P, rel = loop[::-1], P[::-1], rel[::-1]
-        start = np.argmax(rel @ e_t)
-        loop, P = np.roll(loop, -start), np.roll(P, -start, axis=0)
-        # Resample the cut loop by arc length to K points.
-        closed = np.concatenate([P, P[:1]])
-        length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))]
-        target = np.linspace(0, length[-1], K, endpoint=False)
-        R0 = np.stack([np.interp(target, length, closed[:, k]) for k in range(3)], -1)
-        above = V[(V[:, 1] > cut) & (V[:, 1] < cut + .015) & (label == outer_label)].mean(0)
-        down = normalize(c0 - above)
-        end = ends[which]
-        c1 = orifice
-        L = np.linalg.norm(c1 - c0)
-        s = np.linspace(0, 1, rings + 1)[1:]
-        h00, h10, h01, h11 = 2 * s**3 - 3 * s**2 + 1, s**3 - 2 * s**2 + s, -2 * s**3 + 3 * s**2, s**3 - s**2
-        path = (h00[:, None] * c0 + h10[:, None] * down * L + h01[:, None] * c1 + h11[:, None] * (-inward) * L)
-        w = smoothstep(0, .7, s)[:, None, None]
-        ring = path[:, None] + (1 - w) * (R0 - c0)[None] + w * (end - c1)[None]
-        base = count + sum(len(p) for p in new_points)
-        new_points.append(ring.reshape(-1, 3))
-        index = base + np.arange(rings * K).reshape(rings, K)
-        new_faces.append(zipper(list(loop), list(index[0]), P, ring[0]))
-        i, k = np.meshgrid(np.arange(rings - 1), np.arange(K), indexing='ij')
-        a, b, c, d = index[i, k], index[i + 1, k], index[i + 1, (k + 1) % K], index[i, (k + 1) % K]
-        new_faces += [np.stack([a, b, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)]
-        end_index[which] = index[-1]
-    base = count + sum(len(p) for p in new_points)
-    new_points.append(lip)
-    lip_index = base + np.arange(K)
-    for which in ('outer', 'inner'):
-        e = end_index[which]
-        k = np.arange(K)
-        new_faces += [np.stack([e[k], lip_index[k], lip_index[(k + 1) % K]], -1),
-                      np.stack([e[k], lip_index[(k + 1) % K], e[(k + 1) % K]], -1)]
-    V = np.concatenate([V] + new_points)
-    F = np.concatenate([F] + [np.asarray(f, 'i8') for f in new_faces])
-    used = np.unique(F)
-    remap = np.full(len(V), -1)
-    remap[used] = np.arange(len(used))
-    V, F = V[used], remap[F]
-    F, _ = igl.bfs_orient(F)
-    # Outer wall normals point away from the vaginal axis.
-    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
-    c = V[F].mean(1)
-    axis = V.mean(0)
-    outer = _components(F, len(V))[F[:, 0]] == _components(F, len(V))[F[:, 0]][np.argmax(np.abs(c[:, 0] - axis[0]))]
-    if (n[outer] * (c[outer] - axis) * [1, 0, 1]).sum() < 0:
-        F = F[:, ::-1]
-    return V, np.ascontiguousarray(F, dtype='i4')

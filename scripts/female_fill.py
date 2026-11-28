@@ -102,8 +102,10 @@ def bone_key(english, side=None):
         return 'hip-' + s
     if m := re.fullmatch(r'(\w+) rib', n):
         return f'rib{ORDINALS.index(m[1]) + 1}-{s}'
-    if m := re.fullmatch(r'(?:proximal|middle|distal) phalanx of (\w+) finger of (hand|foot)', n):
-        return f'{m[2]}-digit{ORDINALS.index(m[1]) + 1}-{s}'
+    if m := re.fullmatch(r'(proximal|middle|distal) phalanx of (\w+) finger of (hand|foot)', n):
+        # Hand phalanges are separate bones on both sides (BoneHub's merged ones are replaced).
+        part = m[1][0] if m[3] == 'hand' else ''
+        return f'{m[3]}-digit{ORDINALS.index(m[2]) + 1}{part}-{s}'
     if m := re.fullmatch(r'phalanges of (\w+) (finger|toe)', n):
         return f'{"hand" if m[2] == "finger" else "foot"}-digit{ORDINALS.index(m[1]) + 1}-{s}'
     if m := re.fullmatch(r'(\w+) (metacarpal|metatarsal) bone', n):
@@ -298,14 +300,21 @@ class ThinPlate:
 # --------------------------------------------------------------------------- BoneHub bones
 
 
-def bonehub_meshes(directory):
+def bonehub_meshes(directory, log=print):
     """BoneHub registered meshes {id: (manifest row, points, faces)}, right forearm repaired."""
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf8'))
     meshes = {}
     for row in manifest:
         with np.load(directory / row['file']) as data:
             meshes[row['id']] = (row, data['points'].astype('f8'), data['faces'].astype('i4'))
-    repair_right_forearm(meshes)
+    repair_right_forearm(meshes, log)
+    for side in 'lr':
+        need = [f'{bone}-{side}' for bone in ('humerus', 'radius', 'ulna')]
+        if all(key in meshes for key in need):
+            humerus, radius, ulna = (meshes[key] for key in need)
+            t = seat_forearm(humerus[1], humerus[2], radius[1], ulna[1], log, side)
+            for key, (row, points, faces) in ((need[1], radius), (need[2], ulna)):
+                meshes[key] = (row, apply(t, points), faces)
     return meshes
 
 
@@ -384,6 +393,523 @@ def repair_right_forearm(meshes, log=print):
         new_row = dict(meshes[bone + '-r'][0])
         new_row['sourceObject'] = row['sourceObject'] + ' (oglindit, membrul drept)'
         meshes[bone + '-r'] = (new_row, apply(turn, mirror(points)), faces[:, ::-1].copy())
+
+
+def _end_part(points, toward, fraction):
+    """The `fraction` of a long bone nearest `toward` along its axis, and the axis (pointing there)."""
+    axis = principal_axis(points)
+    axis = axis if (toward - points.mean(0)) @ axis > 0 else -axis
+    t = (points - points.mean(0)) @ axis
+    return points[t >= np.quantile(t, 1 - fraction)], axis
+
+
+def seat_forearm(humerus, faces, radius, ulna, log=print, tag='', radial=.002, ulnar=.001,
+                 turns=np.radians(np.arange(-8, 8.1, 1)), stretches=np.arange(0, .061, .005)):
+    """Re-articulate the elbow without moving the wrist: turn the forearm (radius + ulna together)
+    about the wrist by <= 8 deg and lengthen it along its axis by <= 6 % so the radial head comes to
+    `radial` from the humerus while the ulna stays `ulnar` clear of it (BoneHub's registered forearm
+    hung ~15 mm low: radial head far below the capitulum, ulna inside the trochlea)."""
+    from scipy.spatial.transform import Rotation
+    forearm = np.r_[radius, ulna]
+    head, axis = _end_part(radius, humerus.mean(0), .2)
+    olecranon, _ = _end_part(ulna, humerus.mean(0), .25)
+    wrist = _end_part(forearm, 2 * forearm.mean(0) - humerus.mean(0), .04)[0].mean(0)
+    e1 = np.cross(axis, [1.0, 0, 0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+
+    def transform(a, b, k):
+        linear = Rotation.from_rotvec(a * e1 + b * e2).as_matrix() @ (np.eye(3) + k * np.outer(axis, axis))
+        return 1.0, linear, wrist - wrist @ linear.T
+
+    def measure(t):
+        return (igl.signed_distance(apply(t, head), humerus, faces)[0].min(),
+                igl.signed_distance(apply(t, olecranon), humerus, faces)[0].min())
+
+    def cost(a, b, k):
+        r, u = measure(transform(a, b, k))
+        return (((r - radial) / .001) ** 2 + 6 * (max(0, .0003 - u) / .001) ** 2 + .3 * ((u - ulnar) / .001) ** 2
+                + (np.hypot(a, b) / np.radians(6)) ** 2 + (k / .04) ** 2)
+
+    _, a0, b0, k0 = min(((cost(a, b, k), a, b, k) for k in stretches for a in turns[::2] for b in turns[::2]),
+                        key=lambda x: x[0])
+    _, a, b, k = min(((cost(a, b, k), a, b, k) for k in (k0 - .0025, k0, k0 + .0025)
+                      for a in a0 + np.radians([-1, 0, 1]) for b in b0 + np.radians([-1, 0, 1])
+                      if 0 <= k <= stretches[-1]), key=lambda x: x[0])
+    t = transform(a, b, k)
+    before, after = measure((1.0, np.eye(3), np.zeros(3))), measure(t)
+    log(f'Elbow {tag}: forearm turned {np.degrees(np.hypot(a, b)):.1f} deg about the wrist, lengthened x{1 + k:.3f}; '
+        f'radial head-humerus {before[0] * 1000:.1f} -> {after[0] * 1000:.1f} mm, ulna-humerus '
+        f'{before[1] * 1000:.1f} -> {after[1] * 1000:.1f} mm (negative = overlap)')
+    return t
+
+
+# --------------------------------------------------------------------------- hands
+#
+# BoneHub's hand is poor: each finger is one merged "Phalanges of ... finger" mesh (no separate
+# proximal/middle/distal phalanges), a few hundred triangles each, bent to the skin with kinks, the
+# ring and little fingers crossing.  The female hands are therefore built from the Z-Anatomy male
+# hand bones (8 carpals, 5 metacarpals, 14 phalanges per hand, each its own structure):
+#
+# * the carpus is fitted (similarity, bone-to-bone) to the BoneHub carpus and seated on the radius;
+# * each metacarpal is fitted to its BoneHub metacarpal (similarity + stretch to its length);
+# * each finger is posed in the female skin: the skin's digits are found on the palm-plane
+#   silhouette (geodesic extremities + ridge-following centre lines), and the phalanges are turned
+#   about their joints' centres of curvature (and lengthened together) to lie along the finger,
+#   with 1-2 mm articular spaces and the distal phalanx ~6 mm short of the fingertip;
+# * bones that poke through the skin are nudged back under it.
+#
+# The per-bone maps also drive the warp of the hand's muscles, tendons, vessels and nerves.
+
+CARPAL_BONEHUB = {'Scaphoid bone': 'scaphoid-bone', 'Lunate bone': 'lunate-bone', 'Triquetrum bone': 'triquetral-bone',
+                  'Pisiform bone': 'pisiform-bone', 'Trapezium bone': 'trapezium-bone',
+                  'Trapezoid bone': 'trapezoid-bone', 'Capitate bone': 'capitate-bone', 'Hamate bone': 'hamate-bone'}
+HAND_BONEHUB = re.compile(r'^(scaphoid|lunate|triquetral|pisiform|trapezium|trapezoid|capitate|hamate)-bone-[lr]$|'
+                          r'-metacarpal-bone-[lr]$|^hand-phalanges-')
+JOINT_GAP = (.0015, .0012, .001)     # least articular space: MCP, PIP, DIP (thumb: MCP, IP)
+
+
+def digit_names(digit):
+    """Male names of a ray: metacarpal, then the phalanges (the thumb has no middle phalanx)."""
+    o = ORDINALS[digit - 1]
+    names = [f'{o.capitalize()} metacarpal bone', f'Proximal phalanx of {o} finger of hand']
+    if digit > 1:
+        names.append(f'Middle phalanx of {o} finger of hand')
+    return names + [f'Distal phalanx of {o} finger of hand']
+
+
+def joint_centre(a, b, band=.0012):
+    """Centre of the articular space between point sets a and b, and its least width."""
+    da = cKDTree(b).query(a)[0]
+    db = cKDTree(a).query(b)[0]
+    gap = min(da.min(), db.min())
+    return (a[da < gap + band].mean(0) + b[db < gap + band].mean(0)) / 2, gap
+
+
+def paired_icp(pairs, init, steps=40, trim=.85, scale=True):
+    """Similarity ICP over several (source, target) sets, each source matching only its own target."""
+    trees = [cKDTree(q) for _, q in pairs]
+    transform = init
+    for _ in range(steps):
+        src, dst = [], []
+        for (p, q), tree in zip(pairs, trees):
+            moved = apply(transform, p)
+            d1, i1 = tree.query(moved)
+            k1 = d1 <= np.quantile(d1, trim)
+            d2, i2 = cKDTree(moved).query(q)
+            k2 = d2 <= np.quantile(d2, trim)
+            src += [p[k1], p[i2[k2]]]
+            dst += [q[i1[k1]], q[k2]]
+        transform = umeyama(np.concatenate(src), np.concatenate(dst), scale)
+    return transform, [float(np.median(tree.query(apply(transform, p))[0])) for (p, _), tree in zip(pairs, trees)]
+
+
+def sphere_fit(points):
+    """Least-squares sphere -> (centre, radius)."""
+    a = np.hstack([2 * points, np.ones((len(points), 1))])
+    x = np.linalg.lstsq(a, (points ** 2).sum(1), rcond=None)[0]
+    return x[:3], float(np.sqrt(max(x[3] + x[:3] @ x[:3], 0)))
+
+
+def axis_rotation(axis, angle, centre):
+    axis = axis / np.linalg.norm(axis)
+    k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    r = np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * k @ k
+    return 1.0, r, centre - centre @ r.T
+
+
+def surface_samples(points, faces, spacing=.0005, seed=0):
+    tri = points[faces]
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+    index = np.repeat(np.arange(len(faces)), np.maximum(1, np.round(area / spacing ** 2)).astype(int))
+    rng = np.random.default_rng(seed)
+    r1, r2 = rng.random(len(index)), rng.random(len(index))
+    flip = r1 + r2 > 1
+    r1[flip], r2[flip] = 1 - r1[flip], 1 - r2[flip]
+    t = tri[index]
+    return t[:, 0] + r1[:, None] * (t[:, 1] - t[:, 0]) + r2[:, None] * (t[:, 2] - t[:, 0])
+
+
+class HandSkin:
+    """The skin of one hand seen along the palm normal: silhouette, digit tips, digit axes."""
+
+    def __init__(self, skin, wrist, axis_u, axis_a, px=.0005, radius=.15):
+        from scipy import ndimage
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        self.ndimage = ndimage
+        v, f = skin
+        centre = wrist + axis_u * .08
+        f = f[(np.linalg.norm(v[f] - centre, axis=2) < radius).all(1)]
+        n = len(v)
+        graph = coo_matrix((np.ones(len(f) * 3), (f.ravel(), f[:, [1, 2, 0]].ravel())), shape=(n, n))
+        label = connected_components(graph, directed=False)[1]
+        used = np.unique(f)
+        seed = used[np.argmin(np.linalg.norm(v[used] - centre, axis=1))]
+        f = f[label[f[:, 0]] == label[seed]]          # the hand piece only (not the thigh)
+        self.u, self.a = axis_u, axis_a
+        self.n = np.cross(axis_a, axis_u)
+        self.n /= np.linalg.norm(self.n)
+        self.wrist, self.px = wrist, px
+        rel = surface_samples(v, f) - wrist
+        self.uv = np.stack([rel @ axis_a, rel @ axis_u], 1)
+        self.depth = rel @ self.n
+        self.lo = self.uv.min(0) - 4 * px
+        ij = np.floor((self.uv - self.lo) / px).astype(int)
+        mask = np.zeros(ij.max(0) + 5, bool)
+        mask[ij[:, 0], ij[:, 1]] = True
+        mask = ndimage.binary_opening(ndimage.binary_fill_holes(ndimage.binary_closing(mask, iterations=2)))
+        label, _ = ndimage.label(mask)
+        self.mask = label == np.bincount(label[ij[:, 0], ij[:, 1]]).argmax()
+        self.edt = ndimage.distance_transform_edt(self.mask) * px
+        self.tree = cKDTree(self.uv)
+
+    def _graph(self, weight):
+        from scipy.sparse import coo_matrix
+        pix = np.argwhere(self.mask)
+        index = -np.ones(self.mask.shape, int)
+        index[tuple(pix.T)] = np.arange(len(pix))
+        rows, cols, values = [], [], []
+        for step in ((1, 0), (0, 1), (1, 1), (1, -1)):
+            b = pix + step
+            ok = (b[:, 0] < self.mask.shape[0]) & (b[:, 1] >= 0) & (b[:, 1] < self.mask.shape[1])
+            a, b = pix[ok], b[ok]
+            ok = self.mask[b[:, 0], b[:, 1]]
+            a, b = a[ok], b[ok]
+            rows.append(index[a[:, 0], a[:, 1]])
+            cols.append(index[b[:, 0], b[:, 1]])
+            values.append(np.hypot(*step) * self.px * (weight[a[:, 0], a[:, 1]] + weight[b[:, 0], b[:, 1]]) / 2)
+        graph = coo_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
+                           shape=(len(pix), len(pix))).tocsr()
+        return graph, pix * self.px + self.lo
+
+    def digits(self, count=5, suppress=.008, base=-.01):
+        """2-D tips (geodesic extremities from the wrist) and ridge-following lines tip -> wrist."""
+        from scipy.sparse.csgraph import dijkstra
+        graph, coord = self._graph(np.ones(self.mask.shape))
+        sources = np.flatnonzero(coord[:, 1] < base)
+        geo = dijkstra(graph, directed=False, indices=sources, min_only=True)
+        geo = np.where(np.isfinite(geo), geo, -1)
+        tree = cKDTree(coord)
+        tips = []
+        for i in np.argsort(-geo):
+            if geo[i] < 0 or len(tips) == count:
+                break
+            if geo[i] >= geo[tree.query_ball_point(coord[i], suppress)].max() and \
+                    all(np.linalg.norm(coord[i] - coord[j]) > suppress for j in tips):
+                tips.append(i)
+        ridge, _ = self._graph(1e-6 / np.maximum(self.edt, self.px) ** 2)
+        _, previous, _ = dijkstra(ridge, directed=False, indices=sources, min_only=True, return_predecessors=True)
+        lines = []
+        for tip in tips:
+            path = [tip]
+            while previous[path[-1]] >= 0:
+                path.append(previous[path[-1]])
+            lines.append(coord[np.array(path)])
+        return coord[np.array(tips)], lines
+
+    def lift(self, uv, radius=.0009):
+        """3-D points half-way between the palmar and dorsal skin under 2-D points."""
+        out = []
+        for p in uv:
+            near = self.tree.query_ball_point(p, radius)
+            if len(near) < 3:
+                near = self.tree.query(p, 8)[1]
+            depth = self.depth[near]
+            out.append(self.wrist + p[0] * self.a + p[1] * self.u + (depth.min() + depth.max()) / 2 * self.n)
+        return np.array(out)
+
+    def finger_axis(self, line, start):
+        """Quadratic Bezier (tip first) from `start` to the skin tip, ending along the straight axis
+        of the free part of the finger (where the silhouette is still finger-wide)."""
+        ij = np.clip(np.round((line - self.lo) / self.px).astype(int), 0, np.array(self.mask.shape) - 1)
+        half = self.edt[ij[:, 0], ij[:, 1]]
+        along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+        free = int(np.argmax(half > 1.4 * np.median(half[(along > .01) & (along < .03)]))) or len(line)
+        points = self.lift(line[:free][along[:free] > .004])
+        centre = points.mean(0)
+        direction = principal_axis(points)
+        tip = self.lift(line[:1])[0]
+        if (tip - centre) @ direction < 0:
+            direction = -direction
+        end = centre + direction * ((tip - centre) @ direction)
+        foot = centre + direction * ((start - centre) @ direction)
+        control = foot + .4 * (end - foot)
+        t = np.linspace(1, 0, 400)[:, None]
+        return (1 - t) ** 2 * start + 2 * t * (1 - t) * control + t ** 2 * end
+
+
+def head_pivot(proximal, joint, near=.006, limits=(.0025, .008)):
+    """Centre of curvature of the articular head of `proximal` at `joint`."""
+    axis = joint - proximal.mean(0)
+    axis /= np.linalg.norm(axis)
+    points = proximal[np.linalg.norm(proximal - joint, axis=1) < near]
+    radius = sphere_fit(points)[1] if len(points) >= 12 else 0
+    if not limits[0] <= radius <= limits[1]:
+        radius = float(np.clip(np.ptp(proximal @ axis) * .12, *limits))
+    return joint - axis * radius
+
+
+def tip_point(bone, joint):
+    """Free end of a distal phalanx (opposite its joint)."""
+    axis = bone.mean(0) - joint
+    t = (bone - joint) @ (axis / np.linalg.norm(axis))
+    return bone[t >= np.quantile(t, .985)].mean(0)
+
+
+def curve_hit(curve, centre, radius, stop):
+    """First point of `curve` (walking from its tip end, up to index `stop`) within `radius` of centre."""
+    d = np.linalg.norm(curve[:stop + 1] - centre, axis=1) - radius
+    inside = np.flatnonzero(d <= 0)
+    if not len(inside):
+        i = int(np.argmin(np.abs(d)))
+        return curve[i], i
+    i = int(inside[0])
+    if i == 0:
+        return curve[0], 0
+    w = d[i - 1] / (d[i - 1] - d[i])
+    return curve[i - 1] + w * (curve[i] - curve[i - 1]), i
+
+
+def pose_chain(pivots, tip, curve, pad, scale_range=(.8, 1.25)):
+    """New positions of the pivots (the first stays) and the tip along `curve`, all segments scaled by
+    one factor chosen so the tip ends `pad` short of the curve's end."""
+    lengths = np.linalg.norm(np.diff(np.vstack([pivots, tip[None]]), axis=0), axis=1)
+
+    def place(s):
+        out, stop = [pivots[0]], len(curve) - 1
+        for length in lengths:
+            point, stop = curve_hit(curve, out[-1], s * length, stop)
+            out.append(point)
+        return np.array(out)
+
+    def short(s):
+        return np.linalg.norm(curve[0] - place(s)[-1]) - pad
+
+    lo, hi = scale_range
+    if short(lo) < 0:
+        s = lo
+    elif short(hi) > 0:
+        s = hi
+    else:
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if short(mid) > 0 else (lo, mid)
+        s = (lo + hi) / 2
+    return s, place(s)
+
+
+def chain_transforms(pivots, tip, new, s, thickness=(.9, 1.05)):
+    """Per segment: old pivot -> new pivot, old direction -> new direction (cumulative roll), lengthened
+    by `s` along the segment and by `s` clipped to `thickness` across it."""
+    old = np.vstack([pivots, tip[None]])
+    across = float(np.clip(s, *thickness))
+    r, out = np.eye(3), []
+    for k in range(len(pivots)):
+        d = old[k + 1] - old[k]
+        r = rotation_between(r @ d, new[k + 1] - new[k]) @ r
+        d = d / np.linalg.norm(d)
+        linear = r @ (across * np.eye(3) + (s - across) * np.outer(d, d))
+        out.append((1.0, linear, new[k] - old[k] @ linear.T))
+    return out
+
+
+def stretch_to(transform, points, target, limits=(.9, 1.12)):
+    """`transform` followed by a stretch along the bone's long axis to the length of `target`."""
+    moved = apply(transform, points)
+    axis = principal_axis(moved)
+    k = float(np.clip(np.ptp(target @ principal_axis(target)) / np.ptp(moved @ axis), *limits))
+    c = moved.mean(0)
+    stretch = np.eye(3) + (k - 1) * np.outer(axis, axis)
+    s, r, t = transform
+    return 1.0, stretch @ (s * r), (t - c) @ stretch.T + c
+
+
+def spread_metacarpals(fits, similar, points, carpus, hand, axes, skin, share=.5, limit=6., min_gap=.0015):
+    """Turn metacarpals II-V about their carpometacarpal joints, in the palm plane, part of the way
+    towards their finger (the donor's metacarpals lie almost touching while the skin's fingers are
+    spread); never closer to a neighbour, never out of the skin."""
+    v, f = skin
+    turned, angles = {}, {}
+    for digit in (3, 2, 4, 5):
+        name = digit_names(digit)[0]
+        p = points[name]
+        base = joint_centre(carpus, p)[0]
+        axis = principal_axis(p)
+        axis = axis if axis @ hand.u > 0 else -axis
+        finger = axes[digit]
+        want = np.arctan2(finger @ hand.a, finger @ hand.u) - np.arctan2(axis @ hand.a, axis @ hand.u)
+        angle = float(np.clip(share * want, -np.radians(limit), np.radians(limit)))
+        neighbours = [turned.get(d, points[digit_names(d)[0]]) for d in (digit - 1, digit + 1) if 2 <= d <= 5]
+
+        def fine(angle):
+            q = apply(axis_rotation(-hand.n, angle, base), p)
+            if igl.signed_distance(q, v, f)[0].max() > -.0005:
+                return False
+            return all(cKDTree(o).query(q)[0].min() >= min(min_gap, cKDTree(o).query(p)[0].min()) for o in neighbours)
+
+        for _ in range(8):
+            if fine(angle):
+                break
+            angle /= 2
+        else:
+            angle = 0.0
+        turn = axis_rotation(-hand.n, angle, base)
+        fits[name] = compose(turn, fits[name])
+        similar[name] = compose(turn, similar[name])
+        turned[digit] = apply(turn, p)
+        angles[digit] = round(float(np.degrees(angle)), 1)
+    return angles
+
+
+def keep_inside(fits, male, skin, margin=.0007, limit=.0025):
+    """Nudge bones that poke through the skin back under it (then, if needed, shrink them a little)."""
+    v, f = skin
+    moved = {}
+    for name, transform in fits.items():
+        p = apply(transform, male[name])
+        if igl.signed_distance(p, v, f)[0].max() <= -margin:
+            continue
+        total = np.zeros(3)
+        for _ in range(6):
+            signed, _, closest = igl.signed_distance(p + total, v, f)[:3]
+            bad = signed > -margin
+            if not bad.any():
+                break
+            q = (p + total)[bad]
+            inward = np.where(signed[bad, None] > 0, closest[bad] - q, q - closest[bad])
+            inward /= np.maximum(np.linalg.norm(inward, axis=1, keepdims=True), 1e-12)
+            total += (closest[bad] + inward * margin - q).mean(0)
+            if np.linalg.norm(total) > limit:
+                total *= limit / np.linalg.norm(total)
+                break
+        transform = compose((1.0, np.eye(3), total), transform)
+        p = apply(transform, male[name])
+        if igl.signed_distance(p, v, f)[0].max() > -margin:
+            c = p.mean(0)
+            for k in np.linspace(.98, .8, 10):
+                if igl.signed_distance(c + k * (p - c), v, f)[0].max() <= -margin:
+                    break
+            transform = compose((k, np.eye(3), c - k * c), transform)
+        fits[name] = transform
+        moved[name] = round(float(np.linalg.norm(total)) * 1000, 1)
+    return moved
+
+
+def fit_hand(male, bonehub, skin, side, pad=.0065, wrist_gap=.0018, log=print):
+    """Maps {male English name: transform} placing the male hand bones (`male`: {name: points}) of
+    one side ('l'/'r') in the female hand.  Transforms are (1, linear, t) or similarities."""
+    carpals = list(CARPAL_BONEHUB)
+    source = [male[n] for n in carpals]
+    target = [bonehub[f'{CARPAL_BONEHUB[n]}-{side}'][1] for n in carpals]
+    init = umeyama(np.array([p.mean(0) for p in source]), np.array([q.mean(0) for q in target]))
+    carpus0, residual = paired_icp(list(zip(source, target)), init)
+    # Seat the proximal carpal row on the radius (radiocarpal space `wrist_gap`), along the forearm.
+    radius, ulna = bonehub[f'radius-{side}'][1], bonehub[f'ulna-{side}'][1]
+    proximal = np.concatenate([male['Scaphoid bone'], male['Lunate bone']])
+    axis = principal_axis(radius)
+    if (radius.mean(0) - apply(carpus0, proximal).mean(0)) @ axis < 0:
+        axis = -axis
+    slide = np.zeros(3)
+    for _ in range(4):
+        moved = apply(carpus0, proximal) + slide
+        gap = min(cKDTree(radius).query(moved)[0].min(), cKDTree(ulna).query(moved)[0].min() + wrist_gap - .0015)
+        slide = slide + axis * (gap - wrist_gap)
+    seat = (1.0, np.eye(3), slide)
+    fits = {n: compose(seat, carpus0) for n in carpals}
+    report = {'carpus': f'x{carpus0[0]:.3f} fit {np.median(residual) * 1000:.1f} mm, slid '
+                        f'{np.linalg.norm(slide) * 1000:.1f} mm onto the radius'}
+    # Metacarpals: each on its BoneHub metacarpal (similarity, then stretched to its length).
+    similar = {}
+    for digit in range(1, 6):
+        name = digit_names(digit)[0]
+        bone = bonehub[f'{ORDINALS[digit - 1]}-metacarpal-bone-{side}'][1]
+        fit = paired_icp([(male[name], bone)], carpus0)[0]
+        similar[name] = compose(seat, fit)
+        fits[name] = compose(seat, stretch_to(fit, male[name], bone))
+    points = {n: apply(t, male[n]) for n, t in fits.items()}
+    carpus = np.concatenate([points[n] for n in carpals])
+    wrist = carpus.mean(0)
+    heads = {d: points[digit_names(d)[0]][np.argmax(np.linalg.norm(points[digit_names(d)[0]] - wrist, axis=1))]
+             for d in range(1, 6)}
+    u = heads[3] - wrist
+    u /= np.linalg.norm(u)
+    a = heads[2] - heads[5]
+    a -= (a @ u) * u
+    a /= np.linalg.norm(a)
+    hand = HandSkin(skin, wrist, u, a)
+    tips, lines = hand.digits()
+    # The thumb's tip is the one nearest the first metacarpal; the fingers follow from radial to ulnar.
+    first = (points[digit_names(1)[0]].mean(0) - wrist) @ np.array([a, u]).T
+    thumb = int(np.argmin(np.linalg.norm(tips - first, axis=1)))
+    order = [thumb] + sorted((i for i in range(len(tips)) if i != thumb), key=lambda i: -tips[i, 0])
+    axes = {}
+    for digit, which in zip(range(1, 6), order):
+        line = hand.lift(lines[which][::2])
+        axes[digit] = line[0] - line[len(line) // 6]
+    report['metacarpals turned (deg)'] = spread_metacarpals(fits, similar, points, carpus, hand, axes, skin)
+    points = {n: apply(t, male[n]) for n, t in fits.items()}
+    for digit, which in zip(range(1, 6), order):
+        names = digit_names(digit)
+        metacarpal = names[0]
+        # The phalanges start with the metacarpal's similarity, carried with its stretched head.
+        far = male[metacarpal][np.argmax((male[metacarpal] - male[metacarpal].mean(0)) @
+                                         (male[names[1]].mean(0) - male[metacarpal].mean(0)))][None]
+        base = compose((1.0, np.eye(3), apply(fits[metacarpal], far)[0] - apply(similar[metacarpal], far)[0]),
+                       similar[metacarpal])
+        start = [apply(base, male[n]) for n in names]
+        slides = np.zeros(len(names) - 1)          # opening of each joint along the proximal bone
+        for _ in range(5):
+            chain = [points[metacarpal]]
+            for k in range(1, len(names)):
+                p = start[k]
+                for j in range(k):
+                    step = start[j + 1].mean(0) - start[j].mean(0)
+                    p = p + step / np.linalg.norm(step) * slides[j]
+                chain.append(p)
+            joints = [joint_centre(chain[k - 1], chain[k])[0] for k in range(1, len(chain))]
+            pivots = np.array([head_pivot(chain[k], joint) for k, joint in enumerate(joints)])
+            far_end = tip_point(chain[-1], joints[-1])
+            curve = hand.finger_axis(lines[which], pivots[0])
+            scale, new = pose_chain(pivots, far_end, curve, pad)
+            transforms = chain_transforms(pivots, far_end, new, scale)
+            posed = [points[metacarpal]] + [apply(t, p) for t, p in zip(transforms, chain[1:])]
+            gaps = [joint_centre(posed[k - 1], posed[k])[1] for k in range(1, len(posed))]
+            settled = True
+            for k, gap in enumerate(gaps):
+                if not JOINT_GAP[k] <= gap <= JOINT_GAP[k] + .0008:
+                    slides[k] += (JOINT_GAP[k] + .0003 - gap) / scale
+                    settled = False
+            if settled:
+                break
+        for k, (name, transform) in enumerate(zip(names[1:], transforms), 1):
+            fits[name] = compose(transform, compose((1.0, np.eye(3), chain[k].mean(0) - start[k].mean(0)), base))
+        report[f'digit {digit}'] = f'x{scale:.3f}, spaces ' + '/'.join(f'{g * 1000:.1f}' for g in gaps) + ' mm'
+    report['nudged under the skin (mm)'] = keep_inside(fits, male, skin)
+    log(f'Hand {side}: ' + '; '.join(f'{k} {v}' for k, v in report.items()))
+    return fits
+
+
+def add_hands(writer, terminology, bonehub, male_rows, mpos, descriptions, log=print):
+    """Emit the Z-Anatomy hand bones fitted into the female hands.  Returns {bone key: transform}."""
+    out = {}
+    for side, title in (('l', 'stânga'), ('r', 'dreapta')):
+        rows = {r['english']: r for r in male_rows if r['category'] == 'bone' and r.get('side') == title and
+                (r['english'] in CARPAL_BONEHUB or re.search(r'metacarpal bone$|finger of hand$', r['english'].lower()))}
+        male = {n: weld(mpos[r['start']:r['start'] + r['count']], np.arange(r['count']).reshape(-1, 3)) for n, r in rows.items()}
+        fits = fit_hand({n: p for n, (p, _) in male.items()}, bonehub, writer.skin_surface, side, log=log)
+        for name, transform in fits.items():
+            r = rows[name]
+            record = terminology.record(name, 'bone', side, source=ZA, raw='Z-Anatomy ' + r['id'])
+            record['name'] = r['name']
+            if r.get('latin'):
+                record['latin'] = r['latin']
+            if r['id'] in descriptions and record['id'] != r['id']:
+                record['descriptionId'] = r['id']
+            points, faces = male[name]
+            writer.emit(record, apply(transform, points), faces)
+            out[bone_key(name, title)] = transform
+    return out
 
 
 # --------------------------------------------------------------------------- bone registration
@@ -902,9 +1428,13 @@ def _simplify(points, faces, target):
 
 
 def add_bonehub(writer, terminology, directory, log=print):
+    """Emit the BoneHub bones except those of the hands (see `fit_hand`); returns all BoneHub meshes."""
     if any(r['source'] == BONEHUB for r in writer.rows) or not (directory / 'manifest.json').exists():
-        return
-    for key, (row, points, faces) in bonehub_meshes(directory).items():
+        return None
+    meshes = bonehub_meshes(directory, log)
+    for key, (row, points, faces) in meshes.items():
+        if HAND_BONEHUB.search(key):
+            continue
         side = {'stânga': 'l', 'dreapta': 'r'}.get(row.get('side'))
         record = terminology.record(row['english'], 'bone', side, source=BONEHUB, raw=row['sourceObject'])
         for field in ('latin', 'name'):
@@ -913,6 +1443,7 @@ def add_bonehub(writer, terminology, directory, log=print):
         points, faces = weld(points, faces)
         target = BONE_CAP.get(key, min(5500, max(90, int(len(faces) * .42))))
         writer.emit(record, *_simplify(points, faces, target))
+    return meshes
 
 
 def _female_geometry(writer):
@@ -924,16 +1455,18 @@ def _female_geometry(writer):
 
 def fill(writer, terminology, sources, source_dir, log=print, metrics_file=None):
     """Add BoneHub bones and the adapted Z-Anatomy structures to a pack_female Writer."""
-    add_bonehub(writer, terminology, SURSE / 'bonehub-female/registered', log)
-    female_rows, fpos = _female_geometry(writer)
-
-    def fpoints(rows):
-        return np.unique(np.concatenate([fpos[r['start']:r['start'] + r['count']] for r in rows]), axis=0)
-
     male_catalog = json.loads((ROOT / 'assets/catalog.json').read_text(encoding='utf8'))
     descriptions = json.loads((ROOT / 'assets/descriptions.json').read_text(encoding='utf8'))['items']
     mpos = np.fromfile(ROOT / 'assets/positions.bin', dtype='<f4').reshape(-1, 3).astype('f8')
     male_rows = [r for r in male_catalog['structures'] if r.get('count')]
+    bonehub = add_bonehub(writer, terminology, SURSE / 'bonehub-female/registered', log)
+    # Hands: Z-Anatomy bones fitted into the female hands (BoneHub's hand bones are too poor).
+    hand_fits = add_hands(writer, terminology, bonehub, male_rows, mpos, descriptions, log) if bonehub else {}
+    sources[ZA] = ZA_SOURCE
+    female_rows, fpos = _female_geometry(writer)
+
+    def fpoints(rows):
+        return np.unique(np.concatenate([fpos[r['start']:r['start'] + r['count']] for r in rows]), axis=0)
 
     def mpoints(rows):
         return np.unique(np.concatenate([mpos[r['start']:r['start'] + r['count']] for r in rows]), axis=0)
@@ -946,7 +1479,14 @@ def fill(writer, terminology, sources, source_dir, log=print, metrics_file=None)
                 store[key].append(r)
     male_bones = {k: mpoints(v) for k, v in male_bones.items()}
     female_bones = {k: fpoints(v) for k, v in female_bones.items()}
-    registration, fit_metrics = register_bones(male_bones, female_bones, log)
+    hand_keys = {k for k in male_bones if (segment_of(k) or '').startswith('hand')}
+    registration, fit_metrics = register_bones({k: v for k, v in male_bones.items() if k not in hand_keys},
+                                               {k: v for k, v in female_bones.items() if k not in hand_keys}, log)
+    for key in sorted(hand_keys & set(hand_fits) & set(female_bones)):
+        # The hand bones *are* the male ones, mapped bone by bone: reuse those maps.
+        registration[key] = (hand_fits[key], [])
+        d = cKDTree(female_bones[key]).query(apply(hand_fits[key], male_bones[key]))[0]
+        fit_metrics[key] = (float(np.median(d)), float(np.quantile(d, .95)))
     bone_src, bone_dst, _ = bone_landmarks(male_bones, registration)
     skinning = Skinning(male_bones, registration)
     log(f'Bones: {len(registration)} pairs, median fit {np.median([m for m, _ in fit_metrics.values()]) * 1000:.1f} mm')

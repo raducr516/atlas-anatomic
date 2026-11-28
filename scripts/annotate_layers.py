@@ -209,6 +209,8 @@ def classify(row, retry=False):
         return 'integumentary', None
     if has(name, *BREAST):
         return 'urogenital', None
+    if has(name, r'labium majus'):
+        return 'integumentary', None   # skin fold over a fat pad, like the mons: shown with the integument
     if has(name, *URINARY, *GENITAL_INTERNAL, *GENITAL_EXTERNAL):
         return 'urogenital', None
     if has(name, *DIGESTIVE_GLAND, *DIGESTIVE):
