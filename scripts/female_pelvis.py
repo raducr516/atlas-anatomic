@@ -276,7 +276,7 @@ def split_shell(V, F, cuts, label, count):
         remap[used] = np.arange(len(used))
         P, sub = V[used], remap[sub]
         loops = boundary_loops(sub)
-        faces, extra = [sub], []
+        faces, extra, relink = [sub], [], []
         centres = np.array([P[l].mean(0) for l in loops])
         size = np.array([np.linalg.norm(P[l] - P[l].mean(0), axis=1).mean() for l in loops])
         done = set()
@@ -289,7 +289,15 @@ def split_shell(V, F, cuts, label, count):
                 A, B = loops[i], loops[j][::-1]
                 b0 = np.argmin(np.linalg.norm(P[B] - P[A[0]], axis=1))
                 B = np.roll(B, -b0)
-                faces.append(zipper(list(A), list(B), P[A], P[B], match=True))
+                # the strip gets its own copies of the loop vertices (no shading seam along the cut);
+                # it is oriented with the shared ones, then relinked to the copies
+                base = len(P) + len(extra)
+                extra.extend(P[A])
+                extra.extend(P[B])
+                copy = dict(zip(np.r_[A, B].tolist(), (base + np.arange(len(A) + len(B))).tolist()))
+                strip = zipper(list(A), list(B), P[A], P[B], match=True)
+                relink.append((sum(len(f) for f in faces), len(strip), copy))
+                faces.append(strip)
                 done |= {i, j}
             else:      # no partner: flat cap
                 base = len(P) + len(extra)
@@ -301,6 +309,9 @@ def split_shell(V, F, cuts, label, count):
         P = np.concatenate([P, np.array(extra).reshape(-1, 3)])
         Fp = np.concatenate(faces).astype('i8')
         Fp, _ = igl.bfs_orient(Fp)
+        Fp = np.asarray(Fp, 'i8').copy()
+        for start, count, copy in relink:
+            Fp[start:start + count] = np.vectorize(copy.get)(Fp[start:start + count])
         parts.append(outward(P, np.asarray(Fp, 'i8')))
     return parts
 
@@ -451,16 +462,16 @@ class Pelvis:
         intro[0] = self.x0
         # External os at the top of the vagina, ~2 cm below the ischial spines; the vault is limited
         # behind by the rectum (rectovaginal septum, the rectum is eased back a little, see `rectum_edit`).
-        os_ = self.P(.35, -9.75)
+        os_ = self.P(1.15, -10.2)
         A = normalize(os_ - intro)
         self.vagina_axis = A
-        top = os_ + A * .25 * CM
+        top = os_ - A * .3 * CM
         top[0] = (self.x0 + self.xu) / 2
         self.vagina_points = np.array([intro - A * .6 * CM, intro + A * 2.2 * CM, top])
-        # Cervix and body: anteverted (~50 degrees above horizontal) and anteflexed (~38 degrees),
-        # the body resting on the bladder, the fundus below the sigmoid colon.
-        C = np.array([0, np.sin(np.radians(50)), np.cos(np.radians(50))])
-        B = np.array([0, np.sin(np.radians(24)), np.cos(np.radians(24))])
+        # Cervix and body: anteverted (~42 degrees above horizontal, ~90 degrees to the vagina) and
+        # anteflexed (~30 degrees), the body lying on the bladder, the fundus below the sigmoid colon.
+        C = np.array([0, np.sin(np.radians(42)), np.cos(np.radians(42))])
+        B = np.array([0, np.sin(np.radians(12)), np.cos(np.radians(12))])
         isthmus = os_ + C * 2.8 * CM
         fundus = isthmus + B * 4.25 * CM
         self.os = os_
@@ -479,15 +490,14 @@ class Pelvis:
         c = s / CM
         lat = P[:, 0] - self.xu
         # lateral (a) and antero-posterior (b) semi-axes along the axis (cm): pear shape
-        a = (1.22 + .08 * window(c, .3, 1.2, 1.9, 2.7) + .05 * smoothstep(2.6, 3.4, c)
-             + 1.18 * smoothstep(3.3, 6.6, c) ** 1.25)
-        bb = 1.0 + .06 * window(c, .3, 1.2, 1.9, 2.7) + .55 * smoothstep(3.2, 6.4, c)
+        a = (1.08 + .06 * window(c, .3, 1.2, 1.9, 2.7) + 1.3 * smoothstep(2.4, 6.8, c) ** 1.35)
+        bb = .86 + .04 * window(c, .3, 1.2, 1.9, 2.7) + .62 * smoothstep(2.6, 6.6, c) ** 1.2
         # ends: rounded portio below, broad convex fundus above
         cap = np.where(over < 0, .85, 1.05)
         a, bb = a * CM, bb * CM
         # fundus: lateral dome so the corners (cornua) are rounded shoulders
-        top = smoothstep(5.6 * CM, S, s)
-        a = a * (1 - .22 * top ** 2)
+        top = smoothstep(5.2 * CM, S + .6 * CM, s)
+        a = a * (1 - .12 * top ** 2)
         e = np.sqrt((lat / a) ** 2 + (n / bb) ** 2 + (over / (cap * CM)) ** 2)
         f = (e - 1) * np.minimum(a, bb)
         # anterior surface flatter than posterior (the body is flattened, more convex behind)
@@ -504,14 +514,14 @@ class Pelvis:
         # cornua: shoulders where the tubes enter
         for sign in (-1, 1):
             q = self.cornu(sign)
-            r = np.linalg.norm(P - q, axis=1) - .55 * CM
-            f = smin(f, r, .5 * CM)
+            r = np.linalg.norm(P - q, axis=1) - .3 * CM
+            f = smin(f, r, .6 * CM)
         return f
 
     def cornu(self, sign):
         S = self.uterus.length
         p = self.uterus.at(S - 1.1 * CM)[0]
-        return p + np.array([sign * 1.95 * CM, 0, 0]) + self.uterus.tangent(S - 1.1 * CM)[0] * .1 * CM
+        return p + np.array([sign * 1.95 * CM, 0, 0]) + self.uterus.tangent(S - 1.1 * CM)[0] * .05 * CM
 
     def _portio(self, P):
         """Cervix field, arc length along it and the vaginal attachment level (all metres)."""
@@ -519,7 +529,7 @@ class Pelvis:
         s, _, b, _ = self.uterus.local(P)
         ap = -b
         # the vaginal wall is attached higher behind (deep posterior fornix) than in front
-        attach = (1.3 - .38 * np.clip(ap / (1.1 * CM), -1, 1)) * CM
+        attach = (.98 - .22 * np.clip(ap / (1.1 * CM), -1, 1)) * CM
         return f, s, attach, np.clip(-ap / (1.1 * CM), 0, 1)
 
     def vagina_outer(self, P, portio=None):
@@ -530,17 +540,18 @@ class Pelvis:
         lat = P[:, 0] - self.x0 - (self.xu - self.x0) * np.clip(s / S, 0, 1)
         # near the introitus a sagittal slit (vulva ring), above it a flattened transverse tube
         w = smoothstep(.4, 2.0, c)
-        a = (1 - w) * .62 + w * (1.1 + .28 * smoothstep(2.0, 5.5, c))
-        bb = (1 - w) * 1.25 + w * (.72 + .12 * smoothstep(3., 5.5, c))
+        a = (1 - w) * .62 + w * (1.05 + .25 * smoothstep(2.0, 5.5, c))
+        bb = (1 - w) * 1.2 + w * (.66 + .3 * smoothstep(3.5, 7.0, c))
         a, bb = a * CM, bb * CM
         r = (np.abs(lat / a) ** 2.2 + np.abs(n / bb) ** 2.2) ** (1 / 2.2)
-        e = np.sqrt(r ** 2 + (np.maximum(over, 0) / (.9 * CM)) ** 2)
+        e = np.sqrt(r ** 2 + (np.maximum(over, 0) / (.75 * CM)) ** 2)
         f = (e - 1) * np.minimum(a, bb)
         # the vault wraps the vaginal part of the cervix up to its attachment
         cf, cs, attach, _ = portio if portio is not None else self._portio(P)
-        rise = np.clip((cs - attach) / (.8 * CM), 0, 1)
-        vault = smax(cf - (.06 + .52 * (1 - rise) ** 1.6) * CM, cs - attach - .8 * CM, .04 * CM)
-        return smin(f, vault, .5 * CM)
+        # the wall thins into a collar that blends onto the cervix at its attachment
+        rise = np.clip((cs - attach + .45 * CM) / (.6 * CM), 0, 1)
+        vault = smax(cf - (.1 + .32 * (1 - rise) ** 1.6) * CM, cs - attach - .15 * CM, .2 * CM)
+        return smin(f, vault, .8 * CM)
 
     def vagina_lumen(self, P, portio=None):
         s, _, b, over = self.vagina.local(P)
@@ -552,10 +563,10 @@ class Pelvis:
         # sagittal slit at the orifice
         slit = ellipse_field(lat, n, .42 * CM, 1.02 * CM)
         # H-shaped lumen: thin transverse cleft with taller lateral recesses
-        half = (.88 + .24 * smoothstep(2., 5.5, c)) * CM
+        half = (.8 + .22 * smoothstep(2., 5.5, c)) * CM
         bar = ellipse_field(lat, n, half, .1 * CM)
-        limbs = np.minimum(ellipse_field(lat - (half - .25 * CM), n, .3 * CM, .36 * CM),
-                           ellipse_field(lat + (half - .25 * CM), n, .3 * CM, .36 * CM))
+        limbs = np.minimum(ellipse_field(lat - (half - .25 * CM), n, .28 * CM, .32 * CM),
+                           ellipse_field(lat + (half - .25 * CM), n, .28 * CM, .32 * CM))
         H = smin(bar, limbs, .12 * CM)
         f = (1 - w) * slit + w * H
         f = smax(f, over - .1 * CM, .1 * CM)
@@ -567,7 +578,7 @@ class Pelvis:
         f = f + walls * (.045 * CM * ridge + .05 * CM * column)
         # fornices: the space around the vaginal part of the cervix, deepest behind
         cf, cs, attach, post = portio if portio is not None else self._portio(P)
-        fornix = smax(cf - (.3 + .14 * post) * CM, cs - attach, .12 * CM)
+        fornix = smax(cf - (.16 + .06 * post) * CM, cs - attach + .3 * CM, .12 * CM)
         return smin(f, fornix, .3 * CM)
 
     def vagina_field(self, P):
@@ -636,7 +647,8 @@ class Pelvis:
                 u = rng.uniform(-.75, .8)
                 ang = rng.uniform(0, 2 * np.pi)
                 d = normalize(np.cos(ang) * W * .8 + np.sin(ang) * T * .55 + u * L * .05)
-                follicles.append((c + L * u * 1.4 * CM + d * rng.uniform(.5, .62) * CM, rng.uniform(.17, .3) * CM))
+                if k < 5:
+                    follicles.append((c + L * u * 1.4 * CM + d * rng.uniform(.38, .46) * CM, rng.uniform(.13, .2) * CM))
 
             def ovary(P, c=c, L=L, W=W, T=T, follicles=follicles):
                 d = P - c
@@ -644,9 +656,9 @@ class Pelvis:
                 taper = 1 - .2 * smoothstep(0, 1, -l / (1.6 * CM))
                 e = np.sqrt((l / (1.6 * CM)) ** 2 + (w / (.8 * CM * taper)) ** 2 + (t / (.55 * CM * taper)) ** 2)
                 f = (e - 1) * .55 * CM
-                f += .035 * CM * noise3(P, .0035, seed) + .02 * CM * noise3(P, .0015, seed + 1)
+                f += .015 * CM * noise3(P, .004, seed) + .006 * CM * noise3(P, .0015, seed + 1)
                 for q, r in follicles:
-                    f = smin(f, np.linalg.norm(P - q, axis=1) - r, .12 * CM)
+                    f = smin(f, np.linalg.norm(P - q, axis=1) - r, .2 * CM)
                 return f
             self.add('Ovary', 'organ', *extract(ovary, c - 2.3 * CM, c + 2.3 * CM, .0005, 5200), side=side,
                      organ='Ovary')
@@ -661,21 +673,20 @@ class Pelvis:
             p0 = cornu - X * 1.0 * CM
             p1 = cornu + X * .35 * CM
             p2 = p1 + X * 2.1 * CM + Y * .15 * CM + Z * .05 * CM
-            amp = [p2 + X * .3 * CM - Y * .05 * CM,
-                   c + W * 1.35 * CM - L * 1.05 * CM - X * .45 * CM,
-                   c + W * 1.45 * CM + L * .25 * CM - X * .1 * CM,
-                   c + W * .95 * CM + L * 1.6 * CM + X * .1 * CM,
-                   c + W * .1 * CM + L * 2.15 * CM + X * .45 * CM,
-                   c - W * .55 * CM + L * 2.0 * CM + X * .6 * CM]
-            isthmus = spline([p0, cornu, p1, p2, amp[0]], 40)
-            r = (.2 + .04 * smoothstep(.6, 1, np.linspace(0, 1, 40))) * CM
-            self.add('Isthmus of uterine tube', 'organ', *tapered(isthmus, r, r, Z, 16, ends=(.2, .1)),
+            amp = [p2 + X * .35 * CM - Y * .02 * CM,
+                   c + W * 1.25 * CM - L * .55 * CM - X * .3 * CM,
+                   c + W * 1.2 * CM + L * .75 * CM - X * .05 * CM,
+                   c + W * .55 * CM + L * 1.85 * CM + X * .25 * CM,
+                   c - W * .45 * CM + L * 2.0 * CM + X * .6 * CM]
+            isthmus = spline([p0, cornu, p1, p2, amp[0]], 48)
+            r = (.15 + .03 * smoothstep(.6, 1, np.linspace(0, 1, 48))) * CM
+            self.add('Isthmus of uterine tube', 'organ', *tapered(isthmus, r, r, Z, 18, ends=(.2, .1)),
                      side=side, organ='Uterine tube')
-            ampulla = spline([p2] + amp, 90)
-            ampulla = wiggle(ampulla, .16 * CM, 1.3 * CM, seed, fade=(.1, .2))
+            ampulla = spline([p2] + amp, 96)
+            ampulla = gaussian_filter1d(wiggle(ampulla, .04 * CM, 1.6 * CM, seed, fade=(.15, .25)), 3, axis=0, mode='nearest')
             s = np.linspace(0, 1, len(ampulla))
-            r = (.26 + .26 * smoothstep(0, .7, s) + .06 * smoothstep(.7, 1, s)) * CM
-            self.add('Ampulla of uterine tube', 'organ', *tapered(ampulla, r, r, Z, 20, ends=(.1, .3)),
+            r = (.18 + .17 * smoothstep(0, .75, s) + .04 * smoothstep(.75, 1, s)) * CM
+            self.add('Ampulla of uterine tube', 'organ', *tapered(ampulla, r, r, Z, 22, ends=(.1, .3)),
                      side=side, organ='Uterine tube')
             # infundibulum: from the end of the ampulla, turning down towards the tubal pole of the ovary
             mouth = c - W * .75 * CM + L * 1.25 * CM + T * .55 * CM
@@ -683,8 +694,8 @@ class Pelvis:
             inf = spline([a_end - a_dir * .3 * CM, a_end + a_dir * .45 * CM,
                           (a_end + a_dir * .6 * CM + mouth) / 2, mouth], 30)
             s = np.linspace(0, 1, len(inf))
-            radius = (.48 + .4 * smoothstep(.25, 1, s) ** 1.4) * CM
-            thick = (.12 + .05 * (1 - s)) * CM
+            radius = (.38 + .3 * smoothstep(.25, 1, s) ** 1.4) * CM
+            thick = (.09 + .04 * (1 - s)) * CM
             lip = .06 * np.sin(np.linspace(0, 2 * np.pi, 36, endpoint=False) * 9 + seed)
             self.add('Infundibulum of uterine tube', 'organ',
                      *funnel(inf, radius, thick, Z, 36, inner_from=.45, lip=lip), side=side, organ='Uterine tube')
@@ -701,14 +712,14 @@ class Pelvis:
             e1 = normalize(np.cross(axis, X if abs(axis @ X) < .9 else Y))
             e2 = np.cross(axis, e1)
             fimbriae = []
-            count = 26
+            count = 24
             ovary_dir = normalize(c + L * 1.3 * CM - mouth)
             for k in range(count):
                 t = 2 * np.pi * k / count + rng.uniform(-.08, .08)
                 radial = np.cos(t) * e1 + np.sin(t) * e2
                 tangent = np.cross(axis, radial)
                 base = mouth + radial * radius[-1] * .92 - axis * .08 * CM
-                length = rng.uniform(.38, .78) * CM
+                length = rng.uniform(.34, .66) * CM
                 curl = rng.uniform(.2, .8)
                 twist = rng.uniform(-.25, .25)
                 pts = [base, base + (axis * .8 + radial * .45 + tangent * twist * .3) * length * .35,
@@ -716,13 +727,13 @@ class Pelvis:
                        base + (axis * (.45 - curl) + radial * (1.05 + .2 * curl) + tangent * twist * 1.3) * length]
                 path = spline(pts, 12)
                 u = np.linspace(0, 1, 12)
-                width = (.13 - .06 * u ** 1.5) * CM * rng.uniform(.8, 1.2)
-                fimbriae.append(tapered(path, width, width * .32, tangent, 10, ends=(.03, .05)))
+                width = (.075 - .04 * u ** 1.5) * CM * rng.uniform(.85, 1.15)
+                fimbriae.append(tapered(path, width, width * .45, tangent, 10, ends=(.03, .05)))
                 if rng.uniform() < .45:   # small side fringe
                     j = int(rng.integers(4, 8))
                     bdir = normalize(tangent * rng.choice([-1, 1]) + (path[j + 1] - path[j]) / np.linalg.norm(path[j + 1] - path[j]) * .8)
                     bp = spline([path[j], path[j] + bdir * .18 * CM, path[j] + bdir * .32 * CM - radial * .05 * CM], 8)
-                    rb = np.linspace(.06, .03, 8) * CM
+                    rb = np.linspace(.04, .02, 8) * CM
                     fimbriae.append(tapered(bp, rb, rb * .45, radial, 8, ends=(.02, .03)))
             # ovarian fimbria: longest, reaching the tubal pole of the ovary
             k = np.argmax([((np.cos(2 * np.pi * k / count) * e1 + np.sin(2 * np.pi * k / count) * e2) @ ovary_dir) for k in range(count)])
@@ -730,7 +741,7 @@ class Pelvis:
             base = mouth + (np.cos(t) * e1 + np.sin(t) * e2) * radius[-1] * .9
             pole = c + L * 1.45 * CM + T * .35 * CM
             path = spline([base, (base + pole) / 2 + T * .15 * CM, pole], 20)
-            rr = np.linspace(.13, .07, 20) * CM
+            rr = np.linspace(.08, .045, 20) * CM
             fimbriae.append(tapered(path, rr, rr * .6, axis, 10, ends=(.05, .1)))
             self.add('Fimbria of uterine tube', 'organ', *merge(*fimbriae), side=side, organ='Uterine tube')
 
@@ -763,21 +774,27 @@ class Pelvis:
         neck = self.vulva.marks.neck
         c = self.bladder_centre
         d = P - c
-        f = (np.sqrt((d[:, 0] / (2.95 * CM)) ** 2 + (d[:, 1] / (1.8 * CM)) ** 2 + (d[:, 2] / (2.05 * CM)) ** 2) - 1) * 1.8 * CM
+        f = (np.sqrt((d[:, 0] / (3.05 * CM)) ** 2 + (d[:, 1] / (2.3 * CM)) ** 2 + (d[:, 2] / (2.5 * CM)) ** 2) - 1) * 2.3 * CM
         # neck: a short funnel down to the internal urethral orifice
         top = self.P(-.6, -5.1)
         f = smin(f, _capsule(P, top, neck, .62 * CM), .7 * CM)
-        # apex: drawn out antero-superiorly into the urachus
-        f = smin(f, _capsule(P, self.P(1.7, -4.0), self.apex, .3 * CM), .9 * CM)
         # impressions of the uterus (above and behind) and of the pubic bones (in front, below)
-        f = smax(f, -(self.uterus_field(P) - .18 * CM), .55 * CM)
-        f = smax(f, .08 * CM - self.bone_distance(P), .8 * CM)
+        # superior surface: flat under the body of the uterus (which rests on it), rising to the apex;
+        # anterior (inferolateral) surface: flat behind the pubic symphysis
+        top = (P - self.P(2.0, -6.0)) @ normalize(np.array([0, 1., -.12]))
+        n_front = normalize(np.array([0, -1.6, 2.4]))
+        front = np.linalg.norm(P - (self.P(-.6, -4.85) - n_front * 7 * CM), axis=1) - 7 * CM     # gently convex
+        f = smax(smax(f, top, .9 * CM), front, .8 * CM)
+        # apex: drawn out antero-superiorly into the urachus
+        f = smin(f, _capsule(P, self.P(1.9, -3.6), self.apex, .3 * CM), .8 * CM)
+        f = smax(f, -(self.uterus_field(P) - .2 * CM), .6 * CM)
+        f = smax(f, -self.bone_distance(P), .4 * CM)
         f = smax(f, -(self.vagina_outer(P) - .15 * CM), .4 * CM)
         return f
 
     def build_urinary(self):
         self.apex = self.P(2.75, -2.45)
-        self.bladder_centre = c = self.P(.5, -5.3)
+        self.bladder_centre = c = self.P(.85, -4.95)
         neck = self.vulva.marks.neck
         wall = .38 * CM
 
@@ -789,7 +806,7 @@ class Pelvis:
         dA, dF = normalize(np.array([0, .62, .78])), normalize(np.array([0, -.45, -.89]))
         near_neck = lambda P: np.linalg.norm(P - neck, axis=1) - 1.25 * CM
         fundus = lambda P: (P - c) @ dF - 1.05 * CM
-        apex = lambda P: (P - c) @ dA - 1.75 * CM
+        apex = lambda P: (P - c) @ dA - 1.55 * CM
 
         def label(P):
             return np.where(near_neck(P) < 0, 3, np.where(fundus(P) > 0, 2, np.where(apex(P) > 0, 0, 1)))
@@ -965,10 +982,10 @@ class Pelvis:
 
     # ------------------------------------------------------------ small adjustments of HRA neighbours
     def rectum_edit(self, V, F):
-        """Ease the lower rectum ~7 mm back (room for the vaginal vault and the rectovaginal septum)."""
+        """Ease the lower rectum ~9 mm back (room for the vaginal vault and the rectovaginal septum)."""
         y = V[:, 1] / CM
-        w = np.exp(-((y - 1.2) / 2.8) ** 2) * (1 - smoothstep(4.5, 7.5, y))
-        return V + np.array([0, 0, -.72 * CM]) * w[:, None], F
+        w = np.exp(-((y - 1.6) / 2.8) ** 2) * (1 - smoothstep(5., 8., y))
+        return V + np.array([0, 0, -.95 * CM]) * w[:, None], F
 
     def uterine_vessel_edit(self, V, F):
         """Bring the medial ends of the HRA uterine vessels to the modelled isthmus/cervix."""

@@ -87,7 +87,7 @@ const fragmentShade = /* glsl */ `
     vec3 albedo = toLinear(definition.rgb);
     vec4 shape = texelFetch(shapes, cell, 0);
     Surface s = tissue(kind, vPosition, axis, shape, strength, albedo, rough);
-    float bumpScale = kind == 1 ? .00035 : kind == 2 || kind == 15 ? .0006 : kind == 14 ? .0005 : .0003;
+    float bumpScale = kind == 1 ? .00035 : kind == 2 ? .0006 : kind == 15 ? .00035 : kind == 14 ? .0005 : .0003;
     if (s.height != 0.0) n = bumpNormal(vView, n, s.height * bumpScale);
     vec3 worldN = transpose(mat3(viewMatrix)) * n;
 
@@ -247,6 +247,13 @@ export class Viewer {
     const shapeData = new Float32Array(PALETTE_WIDTH * rows * 4);
     this.colors = colors;
     this.markedMembers = [];
+    // organs split into parts (bladder): one shared pattern frame, so the fibres run on across the cuts
+    const organSpan = new Map();
+    this.structures.forEach((entry) => {
+      if (!entry.count || !entry.sourceOrgan || cachedMaterial(entry).kind !== 15) return;
+      const span = organSpan.get(entry.sourceOrgan) || [Infinity, 0];
+      organSpan.set(entry.sourceOrgan, [Math.min(span[0], entry.start), Math.max(span[1], entry.start + entry.count)]);
+    });
     this.structures.forEach((entry, index) => {
       keys.fill(index, entry.start, entry.start + entry.count);
       const look = cachedMaterial(entry);
@@ -255,7 +262,9 @@ export class Viewer {
       colors[index * 4 + 1] = parseInt(color.slice(3, 5), 16);
       colors[index * 4 + 2] = parseInt(color.slice(5, 7), 16);
       if (entry.count > 0) entry.bounds = geometryBounds(positions, entry.start, entry.count);
-      const shape = entry.count > 0 && AXIAL_KINDS.has(look.kind) ? principalAxis(positions, entry.start, entry.count) : null;
+      const span = look.kind === 15 && entry.count > 0 ? organSpan.get(entry.sourceOrgan) : null;
+      const shape = entry.count > 0 && AXIAL_KINDS.has(look.kind)
+        ? (span ? principalAxis(positions, span[0], span[1] - span[0]) : principalAxis(positions, entry.start, entry.count)) : null;
       const axis = shape ? shape.axis : [0, 1, 0];
       if (shape) shapeData.set([...shape.center, shape.radius], index * 4);
       const m = index * 8;

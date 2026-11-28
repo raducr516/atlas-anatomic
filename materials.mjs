@@ -27,7 +27,7 @@ const KIND_PARAMS = {
   [KIND.glass]:   [.10, 1.0, .20, .00],
   [KIND.serosa]:  [.22, .95, .45, .55],
   [KIND.rugae]:   [.34, .80, .45, .32],
-  [KIND.detrusor]: [.44, .62, .40, 1.0],
+  [KIND.detrusor]: [.40, .66, .42, .6],
   [KIND.ovary]:   [.50, .50, .50, 1.0],
   [KIND.erectile]: [.30, .85, .40, .85],
   [KIND.gland]:   [.38, .70, .50, 1.0],
@@ -38,20 +38,23 @@ const ORGAN_RULES = [
   // female pelvis (modelled parts): specific names first
   [/corpus luteum/, '#e7ad45', KIND.gland],
   [/greater vestibular gland|bartholin/, '#e2bf72', KIND.gland],
-  [/bulb of vestibule|crus of clitoris|body of clitoris/, '#a94a58', KIND.erectile],
-  [/glans of clitoris/, '#bd6f84', KIND.erectile],
+  [/bulb of vestibule/, '#cc8590', KIND.erectile],
+  [/crus of clitoris|body of clitoris/, '#b4606d', KIND.erectile],
+  [/glans of clitoris/, '#c47a8a', KIND.erectile],
   [/prepuce of clitoris|labium minus/, '#c27377', KIND.organ],
   [/labium majus/, '#d8a08f', KIND.skin],
-  [/vestibule of vagina|vaginal orifice|hymen|external urethral orifice/, '#e3a3a3', KIND.organ],
+  [/vaginal orifice|hymen/, '#d48b93', KIND.organ],
+  [/external urethral orifice/, '#c06f7b', KIND.organ],
+  [/vestibule of vagina/, '#e3a3a3', KIND.organ],
   [/(^|[^a-z])vaginal part of cervix|external cervical os|external os/, '#d9838c', KIND.serosa],
-  [/^vagina$|vaginal wall|fornix/, '#d98a92', KIND.rugae],
+  [/^vagina$|vaginal wall|fornix/, '#d98a92', KIND.organ],
   [/fimbri|abdominal ostium/, '#e8868d', KIND.organ],
   [/uterine tube|fallopian|ampulla of|isthmus of uterine|infundibulum/, '#e59d97', KIND.serosa],
   [/ovary/, '#ecdccb', KIND.ovary],
   [/uterus|cervix|uteri/, '#df958f', KIND.serosa],
   [/umbilical ligament|urachus/, '#e8d8cf', KIND.fibrous],
   [/trigone|ureteral orifice/, '#e2a596', KIND.organ],
-  [/urinary bladder|detrusor/, '#c48a6c', KIND.detrusor],
+  [/urinary bladder|detrusor/, '#c68f78', KIND.detrusor],
   [/female urethra|urethra/, '#d99b8e', KIND.organ],
   [/anal canal|anus/, '#c9777a', KIND.organ],
   [/valve|cusp|chordae/, '#eadbc4', KIND.tendon],
@@ -346,10 +349,10 @@ export const shadingChunk = /* glsl */ `
       // serosa (uterus, tubes): smooth and glossy, faint subserosal vessels
       float m = vnoise(p * 90.0) * .7 + vnoise(p * 330.0 + 7.0) * .3;
       float v1 = abs(vnoise(p * 210.0 + 3.0) - .5);
-      float vessel = (1.0 - smoothstep(.0, .03, v1)) * lod(1.0 / 210.0) * detail;
+      float vessel = (1.0 - smoothstep(.0, .018, v1)) * lod(1.0 / 210.0) * detail * smoothstep(.45, .7, vnoise(p * 60.0 + 1.0));
       s.albedo *= 1.0 + (m - .5) * .12;
-      s.albedo = mix(s.albedo, s.albedo * vec3(.84, .58, .64), vessel * .4 * strength);
-      s.height = (m - .5) * .18 * lod(1.0 / 330.0) - vessel * .25;
+      s.albedo = mix(s.albedo, s.albedo * vec3(.86, .62, .68), vessel * .22 * strength);
+      s.height = (m - .5) * .18 * lod(1.0 / 330.0) - vessel * .06;
       s.rough = rough + (m - .5) * .06;
     } else if (kind == 14) {
       // vaginal wall: transverse rugae across the long axis, soft mucosal mottling
@@ -364,26 +367,28 @@ export const shadingChunk = /* glsl */ `
       s.cavity = 1.0 - (1.0 - fold) * lr * .12;
       s.rough = rough - fold * .06;
     } else if (kind == 15) {
-      // detrusor: coarse interlacing bundles, mostly meridional between the neck and the apex
+      // detrusor: fine, low-relief bundles running mostly meridionally (neck -> apex), with a
+      // faint oblique interlacing layer; no large waves
       vec3 ax = normalize(vec3(0.0, .75, .66));
       vec3 u2 = normalize(cross(ax, vec3(1.0, 0.0, 0.0)));
       vec3 w2 = cross(ax, u2);
       vec3 d = p - shape.xyz;
       float theta = atan(dot(d, w2), dot(d, u2)) * .15915494;
-      float wob = vnoise(p * 70.0) - .5;
-      float sm = theta * 38.0 + wob * 2.6 + (vnoise(p * 160.0) - .5) * .5;
-      float sc = dot(d, ax) / .0045 + (vnoise(p * 90.0 + 4.0) - .5) * 3.0;
-      float lm = 1.0 - smoothstep(.18, .4, fwidth(sm));
-      float lc = (1.0 - smoothstep(.18, .4, fwidth(sc))) * detail;
-      float gm = smoothstep(.5, 1.0, abs(fract(sm) - .5) * 2.0) * lm;
-      float gc = smoothstep(.85, 1.0, abs(fract(sc) - .5) * 2.0) * lc * smoothstep(.45, .8, vnoise(p * 60.0));
-      float bundle = vnoise(p * 160.0);
-      float relief = gm * .7 + gc * .25;
-      s.height = -relief * strength + (bundle - .5) * .45;
-      s.albedo *= (1.0 - relief * .22 * strength) * (1.0 + (bundle - .5) * .2);
-      s.albedo = mix(s.albedo, s.albedo * vec3(1.1, .86, .82), (bundle - .35) * .4);
-      s.rough = rough + relief * .12;
-      s.cavity = 1.0 - relief * .25;
+      float along = dot(d, ax);
+      float wob = vnoise(p * vec3(140.0, 140.0, 140.0)) - .5;
+      float sm = theta * 105.0 + wob * 1.1 + along * 45.0;
+      float so = theta * 95.0 - along * 260.0 + (vnoise(p * 210.0 + 4.0) - .5) * .8;
+      float lm = (1.0 - smoothstep(.18, .4, fwidth(sm))) * detail;
+      float lo = (1.0 - smoothstep(.18, .4, fwidth(so))) * detail;
+      float gm = smoothstep(.55, 1.0, abs(fract(sm) - .5) * 2.0) * lm;
+      float go = smoothstep(.7, 1.0, abs(fract(so) - .5) * 2.0) * lo * smoothstep(.4, .75, vnoise(p * 80.0 + 2.0));
+      float bundle = vnoise(p * 220.0);
+      float relief = (gm * .55 + go * .25) * (.55 + .9 * vnoise(p * vec3(40.0, 40.0, 40.0) + 7.0));
+      s.height = -relief * .6 * strength + (bundle - .5) * .25;
+      s.albedo *= (1.0 - relief * .1 * strength) * (1.0 + (bundle - .5) * .1);
+      s.albedo = mix(s.albedo, s.albedo * vec3(1.06, .9, .88), (bundle - .4) * .3);
+      s.rough = rough + relief * .08;
+      s.cavity = 1.0 - relief * .12;
     } else if (kind == 16) {
       // ovary: nodular, pale surface; scattered follicles and small scars
       float n1 = vnoise(p * 420.0);
@@ -402,11 +407,11 @@ export const shadingChunk = /* glsl */ `
       float m = vnoise(p * 900.0);
       float big = vnoise(p * 180.0 + 5.0);
       float cav = smoothstep(.62, .82, m) * lod(1.0 / 900.0);
-      s.height = -cav * .35 * strength + (big - .5) * .3;
-      s.albedo *= (1.0 - cav * .07 * strength) * (1.0 + (big - .5) * .16);
-      s.albedo = mix(s.albedo, s.albedo * vec3(.8, .62, .78), smoothstep(.45, .8, big) * .25);
-      s.rough = rough + cav * .15;
-      s.cavity = 1.0 - cav * .3;
+      s.height = -cav * .2 * strength + (big - .5) * .15;
+      s.albedo *= (1.0 - cav * .03 * strength) * (1.0 + (big - .5) * .06);
+      s.albedo = mix(s.albedo, s.albedo * vec3(.92, .82, .88), smoothstep(.45, .8, big) * .08);
+      s.rough = rough + cav * .06;
+      s.cavity = 1.0 - cav * .08;
     } else if (kind == 18) {
       // glandular: small lobules separated by fine grooves
       float lob = vnoise(p * 520.0);

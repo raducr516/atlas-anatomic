@@ -670,32 +670,35 @@ class Vulva:
                             knee + np.array([0, -.45, -.18]) * CM, glans_base], 40)
         body_path = self.keep_off_bone(body_path, .42)
         s = np.linspace(0, 1, len(body_path))
-        self.add('Body of clitoris', 'organ', *tapered(body_path, (.42 - .1 * s) * CM, (.4 - .1 * s) * CM,
-                                                        [0, 1, 0], ends=(.35, .2)))
+        self.add('Body of clitoris', 'organ', *tapered(body_path, (.32 - .08 * s) * CM, (.3 - .08 * s) * CM,
+                                                        [0, 1, 0], 24, ends=(.3, .2)))
         e_lat = normalize(np.cross(glans_axis, [1., 0, 0]))
         axes = np.array([glans_axis, [1., 0, 0], normalize(np.cross(glans_axis, [1., 0, 0]))])
-        self.add('Glans of clitoris', 'organ', *ellipsoid(glans_center, axes, np.array([.38, .29, .27]) * CM),
+        self.add('Glans of clitoris', 'organ', *ellipsoid(glans_center, axes, np.array([.3, .24, .22]) * CM, 22),
                  surface=True)
         crus_paths = {}
         for side, sign in (('r', -1), ('l', 1)):
             pts = [junction + np.array([sign * .25, 0, -.15]) * CM]
-            for z in (-5.6, -6.3, -7.0, -7.7, -8.4, -9.0):
+            for z in (-5.7, -6.9, -8.0):
                 edge = L.ramus_edge(side, z * CM)
                 toward = normalize(np.array([x0 - edge[0], -.9 * abs(x0 - edge[0]), 0]))
-                pts.append(edge + toward * .5 * CM)
-            path = self.keep_off_bone(spline(pts, 40), .4, .06)
+                pts.append(edge + toward * .4 * CM)
+            path = spline(pts, 48)
+            for _ in range(2):      # a smooth, gently curved horn along the ramus
+                path = gaussian_filter1d(self.keep_off_bone(path, .3, .05), 3, axis=0, mode='nearest')
             crus_paths[side] = path
             s = np.linspace(0, 1, len(path))
-            self.add('Crus of clitoris', 'organ', *tapered(path, (.42 - .2 * s) * CM, (.36 - .16 * s) * CM,
-                                                           [0, -1, 0], ends=(.3, .5)), side=side)
+            taper = 1 - .82 * s ** 1.15
+            self.add('Crus of clitoris', 'organ', *tapered(path, .36 * taper * CM, .3 * taper * CM,
+                                                           [0, -1, 0], 20, ends=(.25, .15)), side=side)
             # Ischiocavernosus: a sheath on the superficial (inferomedial) face of the crus.
             muscle = path[3:].copy()
             muscle = spline(np.concatenate([muscle, [muscle[-1] + normalize(muscle[-1] - muscle[-6]) * .6 * CM]]), 40)
             shift = normalize(np.array([sign * -.6, -1, 0]))
             s = np.linspace(0, 1, len(muscle))
-            radius = (.44 - .12 * s) * CM
+            radius = (.38 - .22 * s) * CM
             self.add('Ischiocavernosus muscle', 'muscle',
-                     *tapered(muscle + shift * .14 * CM, radius, radius * .85, [0, -1, 0], ends=(.9, .6)),
+                     *tapered(muscle + shift * .12 * CM, radius, radius * .85, [0, -1, 0], ends=(.9, .6)),
                      side=side, depth=2)
 
         # Prepuce: a hood over the front of the glans, opening toward the vestibule.
@@ -718,11 +721,15 @@ class Vulva:
         # Labia minora.
         t = np.linspace(self.t_gl - .3 * CM, self.t_pc - .35 * CM, 44)
         s = (t - t[0]) / (t[-1] - t[0])
-        height = (.5 + .55 * np.sin(np.pi * np.clip(s / .45, 0, 1) / 2) ** 1.5 - .7 * smoothstep(.45, 1, s)) * CM
+        height = (.65 + .75 * np.sin(np.pi * np.clip(s / .45, 0, 1) / 2) ** 1.5 - .95 * smoothstep(.45, 1, s)) * CM
         for side, sign in (('r', -1), ('l', 1)):
-            u = sign * np.maximum(self.floor_half(t) - .13 * CM, .12 * CM)
+            # lateral to the vaginal orifice (hymenal ring) where the vestibule is widest
+            around = window(t / CM, self.t_uo / CM, self.t_vo / CM - .6, self.t_vo / CM + .6, self.t_pc / CM - .1)
+            u = sign * np.maximum(self.floor_half(t) - .13 * CM + .3 * CM * around, .12 * CM)
             u[:6] = sign * np.linspace(.3, 1, 6) * np.abs(u[6])
-            base = self.surface(t, u)
+            # on the vestibule floor, shifted sideways (at the same depth) past the floor edge
+            on_floor = sign * np.minimum(np.abs(u), np.maximum(self.floor_half(t) - .05 * CM, .12 * CM))
+            base = self.surface(t, on_floor) + np.array([1., 0, 0]) * (u - on_floor)[:, None]
             base = gaussian_filter1d(base, 1.5, axis=0, mode='nearest')
             out = self.outward(t)
             lateral = np.array([sign, 0, 0.])
@@ -730,29 +737,30 @@ class Vulva:
             round_ = np.maximum(np.sqrt(1 - (1 - ends) ** 2), .05)
             rings = []
             for i in range(len(t)):
-                a, b = (height[i] / 2 + .15 * CM) * round_[i], .13 * CM * round_[i] * (1 - .3 * s[i])
+                a, b = (height[i] / 2 + .15 * CM) * round_[i], .15 * CM * round_[i] * (1 - .3 * s[i])
                 angle = np.linspace(0, 2 * np.pi, 18, endpoint=False)
-                tilt = normalize(out[i] + lateral * .08)
+                tilt = normalize(out[i] + lateral * .3)
                 c = base[i] + tilt * (height[i] / 2 - .15 * CM) * round_[i]
-                rings.append(c + a * np.cos(angle)[:, None] * tilt + b * np.sin(angle)[:, None] * lateral)
+                side_dir = normalize(lateral - tilt * (lateral @ tilt))
+                rings.append(c + a * np.cos(angle)[:, None] * tilt + b * np.sin(angle)[:, None] * side_dir)
             self.add('Labium minus', 'organ', *_rings_mesh(np.array(rings)), side=side, surface=True)
 
         # Vestibular bulbs and greater vestibular glands (frame coordinates in cm).
         for side, sign in (('r', -1), ('l', 1)):
-            tb = np.linspace(self.t_gl + .15 * CM, self.t_vo + .75 * CM, 36)
+            tb = np.linspace(self.t_uo - .7 * CM, self.t_vo + .7 * CM, 40)
             s = (tb - tb[0]) / (tb[-1] - tb[0])
-            u = sign * (.3 + .76 * smoothstep(0, .35, s))
-            h = FLOOR_H + .75 - .2 * smoothstep(.3, 1, s)
-            path = self.deep(tb, u, h)
-            width = (.1 + .24 * smoothstep(0, .55, s)) * CM
-            tall = (.12 + .43 * smoothstep(0, .6, s)) * CM
-            bulb = tapered(path, tall, width, self.frame.inward(tb[:1])[0], 22, ends=(.3, .5))
-            self.add('Bulb of vestibule', 'organ', *_lobulate(*bulb, .045 * CM, .0028, seed=7 if side == 'r' else 9),
+            u = sign * (.45 + .55 * smoothstep(0, .45, s))
+            h = FLOOR_H + .7 - .15 * smoothstep(.3, 1, s)
+            path = gaussian_filter1d(self.deep(tb, u, h), 2, axis=0, mode='nearest')
+            width = (.1 + .17 * smoothstep(0, .6, s)) * CM
+            tall = (.14 + .3 * smoothstep(0, .6, s)) * CM
+            bulb = tapered(path, tall, width, self.frame.inward(tb[:1])[0], 24, ends=(.45, .35))
+            self.add('Bulb of vestibule', 'organ', *_lobulate(*bulb, .025 * CM, .0026, seed=7 if side == 'r' else 9),
                      side=side)
-            gland = self.deep(self.t_vo + 1.05 * CM, sign * .8, FLOOR_H + .45)[0]
-            axes = np.array([self.frame.along(self.t_vo + 1.05 * CM)[0], [1., 0, 0], self.frame.inward(self.t_vo)[0]])
+            gland = self.deep(self.t_vo + 1.1 * CM, sign * .9, FLOOR_H + .5)[0]
+            axes = np.array([self.frame.along(self.t_vo + 1.1 * CM)[0], [1., 0, 0], self.frame.inward(self.t_vo)[0]])
             axes[2] = normalize(np.cross(axes[0], axes[1]))
-            g = ellipsoid(gland, axes, np.array([.48, .3, .34]) * CM, 14)
+            g = ellipsoid(gland, axes, np.array([.45, .37, .37]) * CM, 18)
             duct_end = self.surface(self.t_vo + .7 * CM, sign * .4 * CM)[0] + self.frame.inward([self.t_vo])[0] * .05 * CM
             duct = spline([gland - axes[0] * .3 * CM, (gland + duct_end) / 2 + axes[2] * .1 * CM, duct_end], 12)
             d = tapered(duct, .055 * CM, .055 * CM, [1, 0, 0], 10, ends=(.05, .05))
@@ -816,8 +824,10 @@ class Vulva:
         r = r_in[None] + s[:, None] * (r_out - r_in)[None]
         dt, u = r * d[None, :, 0], r * d[None, :, 1]
         t = self.t_vo + dt
-        # narrow the plate where the floor narrows
-        u = u * np.minimum(1, (self.floor_half(t) + .1 * CM) / width)
+        # narrow the plate where the floor narrows, its rim tucked under the bases of the labia minora
+        around = window(t / CM, self.t_uo / CM, self.t_vo / CM - .6, self.t_vo / CM + .6, self.t_pc / CM - .1)
+        k = np.minimum(1, np.maximum(self.floor_half(t) - .1 * CM + .3 * CM * around, .1 * CM) / width)
+        u = u * (1 - s[:, None] * (1 - k))
         top = self.surface(t.ravel(), u.ravel()) + self.outward(t.ravel()) * .04 * CM
         bottom = top - self.outward(t.ravel()) * .1 * CM
         n = M * K
@@ -840,8 +850,8 @@ class Vulva:
         sections = [ellipse(tube[i], tube[i], 10) for i in range(K)]
         self.add('Vaginal orifice', 'organ', *loft(path, sections, self.outward([self.t_vo])[0], closed=True), surface=True)
         theta = np.linspace(0, 2 * np.pi, 28, endpoint=False)
-        ring_t = self.t_uo + .2 * CM * np.cos(theta)
-        path = self.surface(ring_t, .12 * CM * np.sin(theta)) + self.outward(ring_t) * .07 * CM
+        ring_t = self.t_uo + .24 * CM * np.cos(theta)
+        path = self.surface(ring_t, .15 * CM * np.sin(theta)) + self.outward(ring_t) * .07 * CM
         sections = [ellipse(.065 * CM, .065 * CM, 8) for _ in theta]
         self.add('External urethral orifice', 'organ',
                  *loft(path, sections, self.outward([self.t_uo])[0], closed=True), surface=True)
