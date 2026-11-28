@@ -29,3 +29,22 @@ Restul corpului provine din Z-Anatomy (CC BY-SA 4.0) — vezi ../CREDITE.txt și
 Din modelul masculin Z-Anatomy au fost eliminate organele genitale masculine, vasele testiculare,
 uretra masculină și vezica urinară; tegumentul a fost modificat în regiunea genitală externă.
 Licența HRA nu implică aprobarea acestui atlas de către autori sau HuBMAP.
+
+---------------------------------------------------------------------------------------------
+Completarea corpului feminin (scripts/female_fill.py)
+
+Oase reale feminine: BoneHub Visible Human Female (Alavi & Asseln), https://doi.org/10.57967/hf/10464,
+CC BY 4.0 — craniu și maxilar, mandibulă, coaste, claviculă, scapulă, humerus, radius, ulnă, oasele
+mâinii și ale piciorului; înregistrate rigid pe corpul HRA. Radiusul și ulna drepte (scanare
+incompletă) au fost înlocuite cu cele stângi, oglindite și așezate pe humerusul drept.
+
+Structuri adaptate din Z-Anatomy („Z-Anatomy (adaptat)" în catalog.json): mușchii trunchiului,
+capului, gâtului și membrelor superioare, vasele și nervii membrelor și ai capului/gâtului,
+ligamente, capsule articulare, cartilaje costale, osul hioid, oscioarele urechii, esofag, stomac,
+tiroidă, paratiroide, glande suprarenale, hipofiză etc.
+Sursa: Z-Anatomy (Gauthier Kervyn), https://www.z-anatomy.com/, licență CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/). Modificări: geometria modelului masculin a fost
+deformată non-rigid în corpul feminin (blend de transformări osoase + spline thin-plate pe repere
+osoase, viscerale și cutanate), simplificată, corectată local (cartilaje costale, contact cu
+organele HRA) și menținută sub piele. Structurile genitale masculine nu au fost preluate. Părțile
+adaptate rămân sub CC BY-SA 4.0.

@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/orbit-controls.js';
 import { categories, geometryBounds, sectionContours } from './atlas-data.mjs';
 import { SliceView } from './slice.mjs';
+import { AXIAL_KINDS, lightingChunk, materialFor, principalAxis, shadingChunk } from './materials.mjs';
 
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const views = {
@@ -12,16 +13,30 @@ const views = {
 };
 const PALETTE_WIDTH = 256;
 const PICK_SIZE = 7;
+const ACCENT = new THREE.Color('#ffc46b');
+const AO_VERSION = 'ao-1';
+
+// quality presets: detail = procedural micro-structure, ratio = max device pixel ratio
+const QUALITY = {
+  low: { detail: 0, maxRatio: 1, ao: .75 },
+  medium: { detail: .6, maxRatio: 1.5, ao: .9 },
+  high: { detail: 1, maxRatio: 2, ao: 1 },
+};
+
 const vertexShader = /* glsl */ `
   in float anatomyKey;
+  in vec2 occlusion;
+  uniform bool hasAO;
   flat out int vKey;
   out vec3 vPosition;
   out vec3 vView;
   out vec3 vNormal;
+  out vec2 vAO;
   void main() {
     vKey = int(anatomyKey + 0.5);
     vPosition = position;
     vNormal = normalMatrix * normal;
+    vAO = hasAO ? occlusion : vec2(1.0);
     vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
     vView = viewPosition.xyz;
     gl_Position = projectionMatrix * viewPosition;
@@ -43,30 +58,67 @@ const fragmentShade = /* glsl */ `
   uniform bool muted;
   in vec3 vView;
   in vec3 vNormal;
+  in vec2 vAO;
   out vec4 shaded;
+  ${shadingChunk}
+  ${lightingChunk}
   void main() {
     clipSurface();
-    vec4 definition = texelFetch(palette, ivec2(vKey % 256, vKey / 256), 0);
-    vec3 base = definition.rgb;
+    ivec2 cell = ivec2(vKey % 256, vKey / 256);
+    vec4 definition = texelFetch(palette, cell, 0);
+    vec4 params = texelFetch(materials, ivec2(cell.x * 2, cell.y), 0);
+    vec4 axisData = texelFetch(materials, ivec2(cell.x * 2 + 1, cell.y), 0);
+    int kind = int(params.r * 255.0 + .5);
+    float rough = params.g;
+    float spec = params.b * 2.0;
+    float strength = params.a;
+    float wrap = axisData.a;
+    vec3 axis = normalize(axisData.rgb * 2.0 - 1.0 + vec3(0.0, 1e-4, 0.0));
+
     vec3 faceNormal = normalize(cross(dFdx(vView), dFdy(vView)));
     vec3 n = faceNormal;
     if (smoothSurface && dot(vNormal, vNormal) > 0.001) {
       n = normalize(vNormal);
       if (dot(n, faceNormal) < 0.0) n = -n;
     }
-    float key = max(dot(n, normalize(vec3(-0.45, 0.7, 0.75))), 0.0);
-    float fill = max(dot(n, normalize(vec3(0.7, -0.05, 0.65))), 0.0);
-    float rim = pow(1.0 - max(n.z, 0.0), 3.0);
-    vec3 color = base * (0.41 + 0.52 * key + 0.16 * fill) + vec3(0.11, 0.12, 0.13) * rim;
-    if (chosen == vKey) {
-      color = mix(color, vec3(1.00, 0.84, 0.57), 0.60);
-      color += vec3(0.22, 0.16, 0.08) * rim;
-    } else if (definition.a > 0.5) {
-      color *= 1.18;
+    bool cutInside = false;
+    if (cuttingPlane.xyz != vec3(0.0) && smoothSurface && dot(vNormal, vNormal) > 0.001 && dot(normalize(vNormal), faceNormal) < -0.2) cutInside = true;
+
+    vec3 albedo = toLinear(definition.rgb);
+    vec4 shape = texelFetch(shapes, cell, 0);
+    Surface s = tissue(kind, vPosition, axis, shape, strength, albedo, rough);
+    float bumpScale = kind == 1 ? .00035 : kind == 2 ? .0006 : .0003;
+    if (s.height != 0.0) n = bumpNormal(vView, n, s.height * bumpScale);
+    vec3 worldN = transpose(mat3(viewMatrix)) * n;
+
+    float ao = isolated ? vAO.x : vAO.y;
+    ao = mix(1.0, ao * ao * (3.0 - 2.0 * ao), aoStrength);
+
+    vec3 sssTint = kind == 1 ? vec3(1.0, .78, .58) : kind == 7 ? vec3(1.0, .62, .52) : kind == 4 || kind == 5 ? vec3(1.0, .8, .7) : vec3(1.0, .4, .3);
+    bool isChosen = chosen == vKey || definition.a > .75;
+    bool isMember = !isChosen && definition.a > .25;
+    float lift = isChosen ? 1.10 : isMember ? 1.06 : 1.0;
+    vec3 color = shadeSurface(n, worldN, s.albedo * lift, clamp(s.rough, .05, 1.0), spec, wrap, sssTint, ao, s.cavity);
+    if (cutInside) color *= .55;
+
+    float nv = max(n.z, 0.0);
+    float fres = pow(1.0 - nv, 2.4);
+    if (isChosen) {
+      color = mix(color, color * vec3(1.08, 1.0, .86), .5) + accent * (fres * fres * 1.1 + .025);
+    } else if (isMember) {
+      color += accent * fres * fres * .6;
     } else if (muted) {
-      color = mix(color, vec3(0.30, 0.34, 0.34), 0.22);
+      float grey = dot(color, vec3(.2126, .7152, .0722));
+      color = mix(color, vec3(grey) * vec3(.92, .97, 1.0), .42) * .78;
     }
-    shaded = vec4(color, 1.0);
+    if (hovered == vKey && !isChosen) color += vec3(.55, .78, .95) * (fres * .8 + .07);
+
+    color *= exposure;
+    color = toneMode == 1 ? toneACES(color) : toneNeutral(color);
+    vec3 outColor = toSRGB(color);
+    // tiny ordered dither against banding on dark gradients
+    outColor += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.0;
+    shaded = vec4(outColor, 1.0);
   }
 `;
 const fragmentPick = /* glsl */ `
@@ -78,15 +130,56 @@ const fragmentPick = /* glsl */ `
     pick = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0;
   }
 `;
+// inverted-hull outline: the selection is redrawn expanded in screen space and pushed back in
+// depth, so only a ring around its visible silhouette survives the depth test.
+const outlineVertex = /* glsl */ `
+  in float anatomyKey;
+  uniform float outlineWidth;
+  uniform float depthPush;
+  flat out int vKey;
+  out vec3 vPosition;
+  void main() {
+    vKey = int(anatomyKey + 0.5);
+    vPosition = position;
+    vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+    vec2 d = (normalMatrix * normal).xy;
+    float l = length(d);
+    if (l > 1e-4) viewPosition.xy += d / l * outlineWidth;
+    viewPosition.z -= depthPush;
+    gl_Position = projectionMatrix * viewPosition;
+  }
+`;
+const outlineFragment = /* glsl */ `
+  ${fragmentCommon}
+  uniform vec3 color;
+  uniform float opacity;
+  out vec4 outColor;
+  void main() {
+    clipSurface();
+    outColor = vec4(color * opacity, opacity);
+  }
+`;
 
 function boxFromBounds(bounds) {
   return new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max));
 }
 
-export function colorFor(structure) {
-  if (structure.category === 'vessel' && structure.subtype === 'vein') return '#578cd8';
-  return categories[structure.category].color;
+const materialCache = new WeakMap();
+function cachedMaterial(structure) {
+  let material = materialCache.get(structure);
+  if (!material) {
+    const base = categories[structure.category]?.color || '#c8a8a0';
+    material = materialFor(structure, base);
+    materialCache.set(structure, material);
+  }
+  return material;
 }
+
+export function colorFor(structure) {
+  return cachedMaterial(structure).color;
+}
+
+const ease = (t) => (t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 export class Viewer {
   constructor(host, catalog, positions, normals, onPick, onView, onContext) {
@@ -103,12 +196,20 @@ export class Viewer {
     this.clip = { axis: -1, value: 0, sign: 1 };
     this.pointers = new Map();
     this.onView = onView;
-    this.frame = 0;
+    this.onHover = null;
+    this.rafId = 0;
     this.sectionDirty = false;
+    this.tween = null;
+    this.hoveredId = null;
+    this.stats = { frames: 0, lastDraw: 0, samples: [], ratio: 1, quality: 'auto' };
 
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.deviceRatio = window.devicePixelRatio || 1;
+    this.qualityName = 'auto';
+    this.ratioCeiling = Math.min(this.deviceRatio, QUALITY.high.maxRatio);
+    this.stats.ratio = Math.min(this.deviceRatio, 1.5);
+    this.renderer.setPixelRatio(this.stats.ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     host.append(this.renderer.domElement);
@@ -129,6 +230,8 @@ export class Viewer {
     this.controls.rotateSpeed = .74;
     this.controls.zoomSpeed = .85;
     this.controls.addEventListener('change', () => this.requestDraw());
+    this.controls.addEventListener('start', () => { this.tween = null; this.interacting = true; });
+    this.controls.addEventListener('end', () => { this.interacting = false; });
 
     this.cutUniform = { value: new THREE.Vector4() };
     const geometry = new THREE.BufferGeometry();
@@ -140,49 +243,124 @@ export class Viewer {
     this.indices = new Uint32Array(keys.length);
     const rows = Math.ceil(this.structures.length / PALETTE_WIDTH);
     const colors = new Uint8Array(PALETTE_WIDTH * rows * 4);
+    const materialData = new Uint8Array(PALETTE_WIDTH * 2 * rows * 4);
+    const shapeData = new Float32Array(PALETTE_WIDTH * rows * 4);
     this.colors = colors;
     this.markedMembers = [];
     this.structures.forEach((entry, index) => {
       keys.fill(index, entry.start, entry.start + entry.count);
-      const color = colorFor(entry);
+      const look = cachedMaterial(entry);
+      const color = look.color;
       colors[index * 4] = parseInt(color.slice(1, 3), 16);
       colors[index * 4 + 1] = parseInt(color.slice(3, 5), 16);
       colors[index * 4 + 2] = parseInt(color.slice(5, 7), 16);
-      entry.bounds = geometryBounds(positions, entry.start, entry.count);
+      if (entry.count > 0) entry.bounds = geometryBounds(positions, entry.start, entry.count);
+      const shape = entry.count > 0 && AXIAL_KINDS.has(look.kind) ? principalAxis(positions, entry.start, entry.count) : null;
+      const axis = shape ? shape.axis : [0, 1, 0];
+      if (shape) shapeData.set([...shape.center, shape.radius], index * 4);
+      const m = index * 8;
+      materialData[m] = look.kind;
+      materialData[m + 1] = Math.round(look.roughness * 255);
+      materialData[m + 2] = Math.round(look.specular * 127.5);
+      materialData[m + 3] = Math.round(look.pattern * 255);
+      materialData[m + 4] = Math.round((axis[0] * .5 + .5) * 255);
+      materialData[m + 5] = Math.round((axis[1] * .5 + .5) * 255);
+      materialData[m + 6] = Math.round((axis[2] * .5 + .5) * 255);
+      materialData[m + 7] = Math.round(look.wrap * 255);
     });
     const palette = new THREE.DataTexture(colors, PALETTE_WIDTH, rows);
     palette.needsUpdate = true;
-    geometry.setAttribute('anatomyKey', new THREE.BufferAttribute(keys, 1));
+    const materialTexture = new THREE.DataTexture(materialData, PALETTE_WIDTH * 2, rows);
+    materialTexture.needsUpdate = true;
+    const shapeTexture = new THREE.DataTexture(shapeData, PALETTE_WIDTH, rows, THREE.RGBAFormat, THREE.FloatType);
+    shapeTexture.needsUpdate = true;
+    const keyAttribute = new THREE.BufferAttribute(keys, 1);
+    geometry.setAttribute('anatomyKey', keyAttribute);
     geometry.setIndex(new THREE.BufferAttribute(this.indices, 1).setUsage(THREE.DynamicDrawUsage));
     geometry.setDrawRange(0, 0);
     this.geometry = geometry;
+    this.uniforms = {
+      cuttingPlane: this.cutUniform,
+      palette: { value: palette },
+      materials: { value: materialTexture },
+      shapes: { value: shapeTexture },
+      chosen: { value: -1 },
+      hovered: { value: -1 },
+      muted: { value: false },
+      isolated: { value: false },
+      smoothSurface: { value: Boolean(normals) },
+      hasAO: { value: false },
+      aoStrength: { value: 1 },
+      detail: { value: 1 },
+      pixelWorld: { value: .001 },
+      accent: { value: new THREE.Vector3(ACCENT.r, ACCENT.g, ACCENT.b) },
+      exposure: { value: .86 },
+      toneMode: { value: 0 },
+    };
     this.material = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader, fragmentShader: fragmentShade, side: THREE.DoubleSide,
-      uniforms: { cuttingPlane: this.cutUniform, palette: { value: palette }, chosen: { value: -1 }, muted: { value: false }, smoothSurface: { value: Boolean(normals) } },
-      toneMapped: false,
+      uniforms: this.uniforms, toneMapped: false,
     });
     const pickMaterial = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader, fragmentShader: fragmentPick, side: THREE.DoubleSide,
-      uniforms: { cuttingPlane: this.cutUniform }, toneMapped: false,
+      uniforms: { cuttingPlane: this.cutUniform, hasAO: this.uniforms.hasAO }, toneMapped: false,
     });
-    this.scene.add(new THREE.Mesh(geometry, this.material));
-    this.pickScene.add(new THREE.Mesh(geometry, pickMaterial));
+    this.mesh = new THREE.Mesh(geometry, this.material);
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+    const pickMesh = new THREE.Mesh(geometry, pickMaterial);
+    pickMesh.frustumCulled = false;
+    this.pickScene.add(pickMesh);
+
+    // selection outline (shares the big vertex buffers, own small index)
+    this.outlineGeometry = new THREE.BufferGeometry();
+    this.outlineGeometry.setAttribute('position', geometry.getAttribute('position'));
+    if (normals) this.outlineGeometry.setAttribute('normal', geometry.getAttribute('normal'));
+    this.outlineGeometry.setAttribute('anatomyKey', keyAttribute);
+    this.outlineGeometry.setIndex(new THREE.BufferAttribute(new Uint32Array(3), 1));
+    this.outlineGeometry.setDrawRange(0, 0);
+    this.outlines = [];
+    for (const [width, opacity, order] of [[5.5, .22, 2], [1.9, .95, 3]]) {
+      const outlineMaterial = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: outlineVertex, fragmentShader: outlineFragment, side: THREE.DoubleSide,
+        uniforms: {
+          cuttingPlane: this.cutUniform,
+          outlineWidth: { value: 0 },
+          depthPush: { value: 0 },
+          color: { value: new THREE.Vector3(1, .80, .48) },
+          opacity: { value: opacity },
+        },
+        transparent: true, depthWrite: false, toneMapped: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      });
+      const mesh = new THREE.Mesh(this.outlineGeometry, outlineMaterial);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = order;
+      mesh.visible = false;
+      mesh.userData.pixels = width;
+      this.outlines.push(mesh);
+      this.scene.add(mesh);
+    }
+
     this.contours = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffe5b3', transparent: true, opacity: .92 }));
     this.contours.visible = false;
-    this.contours.renderOrder = 1;
+    this.contours.renderOrder = 4;
     this.scene.add(this.contours);
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
+      this.tween = null;
       if (this.pointers.size > 0) for (const pointer of this.pointers.values()) pointer.tapped = false;
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, tapped: this.pointers.size === 0 });
     });
     canvas.addEventListener('pointermove', (event) => {
       const pointer = this.pointers.get(event.pointerId);
       if (pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 6) pointer.tapped = false;
+      if (event.pointerType === 'mouse' && !event.buttons) this.scheduleHover(event.clientX, event.clientY);
     });
+    canvas.addEventListener('pointerleave', () => { clearTimeout(this.hoverTimer); this.setHover(null, true); });
     canvas.addEventListener('pointercancel', (event) => this.pointers.delete(event.pointerId));
     canvas.addEventListener('pointerup', (event) => {
       const pointer = this.pointers.get(event.pointerId);
@@ -196,6 +374,35 @@ export class Viewer {
     this.resizeObserver.observe(host);
     this.resize();
     this.look('front');
+    this.loadOcclusion();
+    Object.defineProperty(window, '__atlasViewer', { value: this, configurable: true });
+  }
+
+  // --- baked ambient occlusion (optional asset, Uint8 [self, context] per vertex) ---
+  async loadOcclusion() {
+    const vertices = this.positions.length / 3;
+    const female = new URLSearchParams(location.search).get('corp') === 'femeie';
+    const candidates = female ? ['./assets/female/ao.bin', './assets/ao.bin'] : ['./assets/ao.bin', './assets/female/ao.bin'];
+    for (const url of candidates) {
+      try {
+        const response = await fetch(url + '?v=' + AO_VERSION + '-' + vertices);
+        if (!response.ok) continue;
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength !== vertices * 2) continue;
+        this.setOcclusion(new Uint8Array(buffer));
+        return true;
+      } catch { /* optional */ }
+    }
+    return false;
+  }
+
+  /** Install per-vertex AO (Uint8Array, 2 bytes per vertex: self, context). */
+  setOcclusion(data) {
+    if (!data || data.length !== this.positions.length / 3 * 2) return;
+    const attribute = new THREE.BufferAttribute(data, 2, true);
+    this.geometry.setAttribute('occlusion', attribute);
+    this.uniforms.hasAO.value = true;
+    this.requestDraw();
   }
 
   resize() {
@@ -213,24 +420,91 @@ export class Viewer {
   }
 
   requestDraw() {
-    if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
+    if (this.rafId) return;
+    this.rafId = requestAnimationFrame((now) => {
+      this.rafId = 0;
+      if (this.tween) this.stepTween(now);
       if (!this.slice.canvas.hidden) {
         if (this.sectionDirty) this.slice.update(this.visible, this.clip, this.sectionBounds);
         this.sectionDirty = false;
       } else {
         if (this.sectionDirty) this.updateContours();
+        this.beforeRender();
         this.renderer.render(this.scene, this.camera);
         this.onView(this.camera);
+        this.measure(now);
       }
+      if (this.tween) this.requestDraw();
     });
+  }
+
+  beforeRender() {
+    const buffer = this.renderer.getDrawingBufferSize(this.sizeVector ||= new THREE.Vector2());
+    const worldHeight = (this.camera.top - this.camera.bottom) / this.camera.zoom;
+    const pixelWorld = worldHeight / Math.max(1, buffer.y);
+    this.uniforms.pixelWorld.value = pixelWorld;
+    const cssPixel = worldHeight / Math.max(1, this.host.clientHeight || buffer.y);
+    for (const outline of this.outlines) {
+      outline.material.uniforms.outlineWidth.value = outline.userData.pixels * cssPixel;
+      outline.material.uniforms.depthPush.value = Math.max(cssPixel * 3, this.scale * .0006);
+    }
+  }
+
+  // adaptive resolution: watch frame intervals while the view moves continuously
+  measure(now) {
+    const stats = this.stats;
+    stats.frames++;
+    const delta = now - stats.lastDraw;
+    stats.lastDraw = now;
+    if (delta <= 0 || delta > 70) return;
+    stats.samples.push(delta);
+    if (stats.samples.length < 24) return;
+    const sorted = stats.samples.sort((a, b) => a - b);
+    const median = sorted[sorted.length >> 1];
+    stats.median = median;
+    stats.samples = [];
+    if (this.qualityName !== 'auto') return;
+    const ratio = stats.ratio;
+    if (median > 23 && ratio > 1) {
+      this.ratioCeiling = Math.max(1, ratio - .25);
+      this.setPixelRatio(Math.max(1, ratio - .25));
+      if (ratio <= 1.25 && this.uniforms.detail.value > .5) this.uniforms.detail.value = .5;
+    } else if (median < 17.6 && ratio < this.ratioCeiling) {
+      stats.good = (stats.good || 0) + 1;
+      if (stats.good >= 2) { stats.good = 0; this.setPixelRatio(Math.min(this.ratioCeiling, ratio + .25)); }
+    }
+  }
+
+  setPixelRatio(ratio) {
+    if (Math.abs(ratio - this.stats.ratio) < .01) return;
+    this.stats.ratio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.resize();
+  }
+
+  /** 'auto' (adaptive, default), 'high', 'medium' or 'low'. */
+  setQuality(name = 'auto') {
+    this.qualityName = name;
+    const preset = QUALITY[name] || QUALITY.high;
+    this.uniforms.detail.value = preset.detail;
+    this.uniforms.aoStrength.value = preset.ao;
+    this.ratioCeiling = Math.min(this.deviceRatio, preset.maxRatio);
+    this.setPixelRatio(name === 'auto' ? Math.min(this.deviceRatio, 1.5) : this.ratioCeiling);
+    this.requestDraw();
+  }
+
+  /** Rendering statistics: { frames, median frame interval (ms), ratio, quality }. */
+  getStats() {
+    return { frames: this.stats.frames, median: this.stats.median ?? null, ratio: this.stats.ratio, quality: this.qualityName, ao: this.uniforms.hasAO.value };
   }
 
   setVisible(rows) {
     this.visible = rows;
+    // outer layers first: the skin / superficial structures fill the depth buffer early,
+    // so the many hidden deep structures are rejected before running the material shader
+    const ordered = rows.length > 1 ? [...rows].sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0)) : rows;
     let index = 0;
-    for (const entry of rows) {
+    for (const entry of ordered) {
       const stop = entry.start + entry.count;
       for (let v = entry.start; v < stop; v++) this.indices[index++] = v;
     }
@@ -242,26 +516,72 @@ export class Viewer {
     }
     this.geometry.setDrawRange(0, index);
     this.sectionDirty ||= this.clip.axis >= 0;
+    this.updateOutline();
     this.requestDraw();
   }
 
   setSelection(id, isolated) {
     const selected = this.byId.get(id);
+    const group = selected?.entry.count === 0;
     this.material.uniforms.chosen.value = selected?.index ?? -1;
     this.material.uniforms.muted.value = id !== null && !isolated;
+    this.uniforms.isolated.value = Boolean(isolated);
     for (const index of this.markedMembers) this.colors[index * 4 + 3] = 0;
     this.markedMembers = [];
     for (const memberId of selected?.entry.members || []) {
       const member = this.byId.get(memberId);
       if (member) {
-        this.colors[member.index * 4 + 3] = 255;
+        this.colors[member.index * 4 + 3] = group ? 255 : 128;
         this.markedMembers.push(member.index);
       }
     }
     this.material.uniforms.palette.value.needsUpdate = true;
-    this.slice.selected = id;
+    this.selectedId = selected ? id : null;
+    this.updateOutline();
+    this.slice.selected = new Set(group ? selected.entry.members : [id]);
     this.slice.draw();
     this.requestDraw();
+  }
+
+  updateOutline() {
+    const record = this.selectedId ? this.byId.get(this.selectedId) : null;
+    let ranges = [];
+    if (record && this.geometry.getAttribute('normal')) {
+      const visible = new Set(this.visible);
+      const parts = record.entry.count > 0 ? [record.entry] : (record.entry.members || []).map((m) => this.byId.get(m)?.entry).filter(Boolean);
+      ranges = parts.filter((entry) => entry.count > 0 && visible.has(entry));
+    }
+    const total = ranges.reduce((sum, entry) => sum + entry.count, 0);
+    let index = this.outlineGeometry.getIndex();
+    if (total > index.count) {
+      index = new THREE.BufferAttribute(new Uint32Array(Math.ceil(total * 1.25)), 1);
+      this.outlineGeometry.setIndex(index);
+    }
+    let cursor = 0;
+    for (const entry of ranges) for (let v = entry.start; v < entry.start + entry.count; v++) index.array[cursor++] = v;
+    index.needsUpdate = true;
+    this.outlineGeometry.setDrawRange(0, cursor);
+    for (const outline of this.outlines) outline.visible = cursor > 0;
+  }
+
+  /** Highlight a structure under the pointer (null clears). Mouse hover calls this itself. */
+  setHover(id, silent = false) {
+    const index = id === null || id === undefined ? -1 : this.byId.get(id)?.index ?? -1;
+    if (index === this.uniforms.hovered.value) return;
+    this.uniforms.hovered.value = index;
+    this.hoveredId = index < 0 ? null : id;
+    this.renderer.domElement.style.cursor = index < 0 ? '' : 'pointer';
+    if (!silent || this.onHover) this.onHover?.(this.hoveredId);
+    this.requestDraw();
+  }
+
+  scheduleHover(x, y) {
+    clearTimeout(this.hoverTimer);
+    if (this.pointers.size || this.tween || !this.slice.canvas.hidden) return;
+    this.hoverTimer = setTimeout(() => {
+      if (this.pointers.size || this.interacting) return;
+      this.setHover(this.pick(x, y));
+    }, 70);
   }
 
   setSlice(active) {
@@ -341,10 +661,10 @@ export class Viewer {
     const record = this.byId.get(id);
     if (record.groupBounds) return record.groupBounds;
     const entry = record.entry;
-    const box = boxFromBounds(entry.bounds);
+    const box = entry.bounds ? boxFromBounds(entry.bounds) : new THREE.Box3();
     for (const member of entry.members || []) {
       const memberEntry = this.byId.get(member)?.entry;
-      if (memberEntry) box.union(boxFromBounds(memberEntry.bounds));
+      if (memberEntry?.bounds) box.union(boxFromBounds(memberEntry.bounds));
     }
     return record.groupBounds = { min: box.min.toArray(), max: box.max.toArray() };
   }
@@ -354,9 +674,7 @@ export class Viewer {
     this.fit(boxFromBounds(this.boundsFor(id)));
   }
 
-  fit(box = this.box, direction = this.getDirection()) {
-    if (!direction.lengthSq()) direction = views.front;
-    const target = box.getCenter(new THREE.Vector3());
+  fitZoom(box, direction) {
     const right = new THREE.Vector3().crossVectors(this.camera.up, direction).normalize();
     const up = new THREE.Vector3().crossVectors(direction, right).normalize();
     const size = box.getSize(new THREE.Vector3());
@@ -364,7 +682,14 @@ export class Viewer {
     const availableWidth = this.camera.right - this.camera.left;
     const widthLimit = availableWidth * .77 / Math.max(projection(right), this.scale * .006);
     const heightLimit = this.baseHeight * .82 / Math.max(projection(up), this.scale * .006);
-    this.camera.zoom = THREE.MathUtils.clamp(Math.min(widthLimit, heightLimit), this.controls.minZoom, this.controls.maxZoom);
+    return THREE.MathUtils.clamp(Math.min(widthLimit, heightLimit), this.controls.minZoom, this.controls.maxZoom);
+  }
+
+  fit(box = this.box, direction = this.getDirection()) {
+    this.tween = null;
+    if (!direction.lengthSq()) direction = views.front;
+    const target = box.getCenter(new THREE.Vector3());
+    this.camera.zoom = this.fitZoom(box, direction);
     this.controls.target.copy(target);
     this.camera.position.copy(target).addScaledVector(direction, this.distance);
     this.camera.updateProjectionMatrix();
@@ -372,8 +697,65 @@ export class Viewer {
     this.requestDraw();
   }
 
+  /**
+   * Smoothly frame an axis-aligned box. bounds: { min: [x,y,z], max: [x,y,z] } or THREE.Box3.
+   * options: { direction?: 'front'|'back'|'left'|'right'|Vector3|[x,y,z], duration?: ms (default 650),
+   *            padding?: extra fraction around the box (default 0) }. Returns a Promise resolved
+   * when the move ends (or is interrupted by the user).
+   */
+  frame(bounds, options = {}) {
+    const box = bounds?.isBox3 ? bounds.clone() : boxFromBounds(bounds || { min: this.box.min.toArray(), max: this.box.max.toArray() });
+    if (box.isEmpty()) return Promise.resolve();
+    if (options.padding) box.expandByVector(box.getSize(new THREE.Vector3()).multiplyScalar(options.padding / 2));
+    let direction = options.direction;
+    if (typeof direction === 'string') direction = views[direction];
+    else if (Array.isArray(direction)) direction = new THREE.Vector3(...direction);
+    direction = (direction?.isVector3 ? direction.clone() : this.getDirection()).normalize();
+    if (!direction.lengthSq()) direction = views.front.clone();
+    const duration = options.duration ?? 650;
+    const to = { target: box.getCenter(new THREE.Vector3()), zoom: this.fitZoom(box, direction), direction };
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (duration <= 0 || reduceMotion) {
+      this.fit(box, direction);
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.tween?.resolve();
+      this.tween = {
+        start: null, duration, resolve,
+        from: { target: this.controls.target.clone(), zoom: this.camera.zoom, direction: this.getDirection() },
+        to,
+      };
+      this.requestDraw();
+    });
+  }
+
+  stepTween(now) {
+    const tween = this.tween;
+    tween.start ??= now;
+    const t = Math.min(1, (now - tween.start) / tween.duration);
+    const k = ease(t);
+    const { from, to } = tween;
+    const target = from.target.clone().lerp(to.target, k);
+    let direction = from.direction.clone().lerp(to.direction, k);
+    if (direction.lengthSq() < 1e-6) direction = to.direction.clone();
+    direction.normalize();
+    // zoom interpolated in log space so it feels uniform
+    this.camera.zoom = Math.exp(Math.log(from.zoom) + (Math.log(to.zoom) - Math.log(from.zoom)) * k);
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(direction, this.distance);
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(target);
+    if (t >= 1) {
+      this.tween = null;
+      this.controls.update();
+      tween.resolve();
+    }
+  }
+
   zoom(factor) {
     if (!this.slice.canvas.hidden) return this.slice.magnify(factor);
+    this.tween = null;
     this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, this.controls.minZoom, this.controls.maxZoom);
     this.camera.updateProjectionMatrix();
     this.controls.update();

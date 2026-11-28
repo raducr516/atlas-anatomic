@@ -1,19 +1,23 @@
-import { categories, catalogSearch, normalize, searchIndex, sectionModes, sectionPosition, structureName, validateCatalog, visibleStructures } from './atlas-data.mjs';
+import * as THREE from './vendor/three.module.min.js';
+import {
+  categories, catalogSearch, normalize, prepareCatalog, prepareRegions, regions, searchIndex, sectionModes,
+  sectionPosition, structureName, systemShows, systems, validateCatalog, visibleStructures,
+} from './atlas-data.mjs';
 import { colorFor, Viewer } from './viewer.mjs';
 
 const $ = (id) => document.getElementById(id);
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 const sectionButtons = [...document.querySelectorAll('[data-section]')];
-const tabs = [$('depthTab'), $('sectionTab')];
-const categoryButtons = new Map();
+const systemItems = new Map();
 const labels = new Intl.NumberFormat('ro-RO');
 const percentLabel = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 1 });
 const romSort = new Intl.Collator('ro', { sensitivity: 'base', numeric: true });
 const PAGE_SIZE = 65;
 
 const state = {
-  categories: new Set(),
-  depth: 0,
+  // key → { on, level }: a structure shows when its system is on and its level ≤ the system's level.
+  systems: {},
+  region: 'all',
   selected: null,
   isolated: null,
   section: 'off',
@@ -25,7 +29,7 @@ const state = {
   limit: PAGE_SIZE,
 };
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const BODY_BASE = BODY === 'f' ? 'female/' : '';
+const FEMALE_ASSET_VERSION = 'vhf-1';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
@@ -34,11 +38,12 @@ const DETAIL_LABELS = {
   structura: 'Structură', drenaj: 'Drenaj', continut: 'Conținut', fixare: 'Mijloace de fixare', 'drenaj limfatic': 'Drenaj limfatic',
 };
 let descriptions = { items: {}, byEnglish: {} };
-let catalog, viewer, sortedRows, rowById, searchIndexes, availableCategories, initialDepth;
+let catalog, viewer, sortedRows, rowById, searchIndexes;
 let visible = new Set();
 let matches = [];
 let renderedCount = 0;
 let isolatedBounds = null;
+let toastTimer = 0;
 
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -57,8 +62,10 @@ function span(text, className) {
   return element;
 }
 
-function getInitialCategories() {
-  return new Set(availableCategories);
+// Start like an atlas plate: the whole skeleton, every other system off.
+function initialSystems() {
+  return Object.fromEntries(Object.entries(catalog.systems).map(([key, meta]) =>
+    [key, { on: key === 'skeletal' && meta.levels > 0, level: meta.levels }]));
 }
 
 function structureTitle(entry) {
@@ -72,43 +79,196 @@ function categoryTitle(entry) {
   return categories[entry.category].singular;
 }
 
-function buildFilters() {
-  for (const category of availableCategories) {
-    const meta = categories[category];
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'system-chip';
-    button.dataset.category = category;
-    button.style.setProperty('--category', meta.color);
-    button.append(span('', 'category-dot'), span(meta.label, 'system-name'));
-    button.addEventListener('click', () => {
-      state.isolated = null;
-      const active = state.categories.has(category) && (category !== 'skin' || state.depth === 0);
-      if (active) state.categories.delete(category);
-      else {
-        state.categories.add(category);
-        if (category === 'skin') state.depth = 0;
-      }
-      state.limit = PAGE_SIZE;
-      applyGeometry();
-      renderCatalog();
-    });
-    categoryButtons.set(category, button);
-    $('systemGrid').append(button);
+function iconUse(id, className = 'icon') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  svg.setAttribute('class', className);
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#' + id);
+  svg.append(use);
+  return svg;
+}
+
+function levelText(key) {
+  const meta = catalog.systems[key];
+  const level = state.systems[key].level;
+  return { count: level + ' / ' + meta.levels, label: meta.levelLabels[level - 1] || 'Nivelul ' + level };
+}
+
+function buildSystemBar() {
+  const bar = $('systemBar');
+  bar.replaceChildren();
+  systemItems.clear();
+  for (const [key, ui] of Object.entries(systems)) {
+    const meta = catalog.systems[key];
+    const item = element('li', 'system');
+    item.dataset.system = key;
+    item.style.setProperty('--system', ui.color);
+    const toggle = element('button', 'system-toggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.append(iconUse('sys-' + key, 'icon system-icon'), span(ui.short, 'system-name'));
+    if (!meta.levels) {
+      toggle.disabled = true;
+      toggle.title = 'Modelul acesta nu are structuri din ' + ui.label.toLowerCase();
+    } else {
+      toggle.title = ui.label;
+    }
+    toggle.addEventListener('click', () => toggleSystem(key));
+    const stepper = element('div', 'system-stepper');
+    stepper.setAttribute('role', 'group');
+    stepper.setAttribute('aria-label', 'Niveluri · ' + ui.label);
+    const deeper = key === 'muscular' ? 'Scoate stratul cel mai superficial' : 'Scade nivelul';
+    const more = key === 'muscular' ? 'Adaugă un strat spre suprafață' : 'Crește nivelul';
+    const minus = element('button', 'step');
+    minus.type = 'button';
+    minus.setAttribute('aria-label', deeper + ' · ' + ui.label);
+    minus.append(iconUse('icon-minus'));
+    minus.addEventListener('click', () => stepSystem(key, -1));
+    const value = element('output', 'system-level');
+    value.setAttribute('aria-live', 'off');
+    const plus = element('button', 'step');
+    plus.type = 'button';
+    plus.setAttribute('aria-label', more + ' · ' + ui.label);
+    plus.append(iconUse('icon-plus'));
+    plus.addEventListener('click', () => stepSystem(key, 1));
+    stepper.append(minus, value, plus);
+    const caption = span('', 'system-caption');
+    item.append(toggle, stepper, caption);
+    systemItems.set(key, { item, toggle, stepper, minus, plus, value, caption });
+    bar.append(item);
   }
 }
 
-function updateFilterUI() {
-  for (const [category, button] of categoryButtons) {
+function toggleSystem(key) {
+  const system = state.systems[key];
+  system.on = !system.on;
+  state.isolated = null;
+  state.limit = PAGE_SIZE;
+  applyGeometry();
+  renderCatalog();
+  if (system.on) announceLevel(key);
+  else showToast(systems[key].label + ' · oprit');
+  frameVisible();
+}
+
+function stepSystem(key, delta) {
+  const system = state.systems[key];
+  const next = Math.min(catalog.systems[key].levels, Math.max(1, system.level + delta));
+  if (next === system.level) return;
+  system.level = next;
+  system.on = true;
+  state.isolated = null;
+  state.limit = PAGE_SIZE;
+  applyGeometry();
+  renderCatalog();
+  announceLevel(key);
+}
+
+function announceLevel(key) {
+  const { count, label } = levelText(key);
+  showToast(systems[key].label + ' · ' + label + (catalog.systems[key].levels > 1 ? ' (' + count + ')' : ''));
+}
+
+function showToast(text) {
+  const toast = $('levelToast');
+  toast.textContent = text;
+  toast.classList.add('is-shown');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('is-shown'), 2600);
+}
+
+function updateSystemBar() {
+  for (const [key, ui] of systemItems) {
+    const system = state.systems[key];
+    const meta = catalog.systems[key];
     const active = state.isolated === null
-      ? state.categories.has(category) && (category !== 'skin' || state.depth === 0)
-      : catalog.structures.some((entry) => entry.category === category && visible.has(entry.id));
-    button.setAttribute('aria-pressed', String(active));
+      ? system.on
+      : catalog.structures.some((entry) => entry.system === key && visible.has(entry.id));
+    ui.item.classList.toggle('is-on', active);
+    ui.toggle.setAttribute('aria-pressed', String(active));
+    const stepped = active && state.isolated === null && meta.levels > 1;
+    ui.stepper.hidden = !stepped;
+    ui.caption.hidden = !(active && state.isolated === null && meta.levels);
+    if (!meta.levels) continue;
+    const { count, label } = levelText(key);
+    ui.value.textContent = count;
+    ui.value.setAttribute('aria-label', label + ', ' + count.replace(' / ', ' din '));
+    ui.caption.textContent = label;
+    ui.minus.disabled = system.level <= 1;
+    ui.plus.disabled = system.level >= meta.levels;
+    ui.toggle.title = ui.item.dataset.title = systems[key].label + (active ? ' · ' + label : '');
   }
-  $('allCategories').textContent =
-    state.isolated === null && state.categories.size === availableCategories.length && state.depth === 0
-      ? 'Ascunde toate'
-      : 'Arată toate';
+}
+
+function buildRegions() {
+  const select = $('regionSelect');
+  select.replaceChildren(new Option('Corp întreg', 'all'));
+  for (const key of Object.keys(regions)) {
+    const option = new Option(regions[key], key);
+    option.disabled = !catalog.structures.some((entry) => entry.count > 0 && entry.regions?.includes(key));
+    select.append(option);
+  }
+  select.addEventListener('change', () => setRegion(select.value));
+}
+
+function regionBox(key) {
+  if (key === 'all') return null;
+  // Frame what is actually drawn in the region; fall back to the region's own box.
+  const box = new THREE.Box3();
+  for (const entry of viewer.visible) if (entry.bounds) box.union(new THREE.Box3(new THREE.Vector3(...entry.bounds.min), new THREE.Vector3(...entry.bounds.max)));
+  const { min, max } = catalog.regions[key].bounds;
+  const area = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+  const framed = box.isEmpty() || box.clone().intersect(area).isEmpty() ? area : box.intersect(area);
+  // A margin around the region keeps its edges readable instead of touching the frame.
+  return framed.expandByVector(framed.getSize(new THREE.Vector3()).multiplyScalar(.2));
+}
+
+const VIEWS = {
+  front: new THREE.Vector3(0, 0, 1), back: new THREE.Vector3(0, 0, -1),
+  left: new THREE.Vector3(1, 0, 0), right: new THREE.Vector3(-1, 0, 0),
+};
+
+// Whole body, with headroom on short or narrow screens where the view buttons overlay the top.
+function frameBody(direction) {
+  const { min, max } = catalog.bounds;
+  const box = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+  const stage = $('stage');
+  if (stage.clientWidth < 600) box.max.y += (max[1] - min[1]) * .16;
+  viewer.fit(box, direction);
+}
+
+// Frame what is actually shown, so a small system (e.g. urogenital alone) fills the view.
+function frameVisible() {
+  if (state.region !== 'all' || !visible.size) return;
+  const box = new THREE.Box3();
+  for (const id of visible) {
+    const bounds = viewer.boundsFor(id);
+    if (bounds) box.union(new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max)));
+  }
+  if (box.isEmpty()) return;
+  const full = catalog.bounds;
+  const size = box.getSize(new THREE.Vector3());
+  // Whole-body content keeps the usual body framing (with its headroom rules).
+  if (size.y > (full.max[1] - full.min[1]) * .85) return frameBody(viewer.getDirection().clone());
+  viewer.fit(box, viewer.getDirection().clone());
+}
+
+function frameRegion() {
+  if (state.region === 'all') return frameBody();
+  const direction = state.region === 'back' ? new THREE.Vector3(0, 0, -1)
+    : Math.abs(viewer.getDirection().y) > .9 ? new THREE.Vector3(0, 0, 1) : undefined;
+  viewer.fit(regionBox(state.region), direction);
+}
+
+function setRegion(key, frame = true) {
+  state.region = key;
+  state.isolated = null;
+  state.limit = PAGE_SIZE;
+  $('regionSelect').value = key;
+  applyGeometry();
+  renderCatalog();
+  if (frame) frameRegion();
 }
 
 function resultRow(entry) {
@@ -136,7 +296,7 @@ function renderCatalog(resetScroll = true) {
   const query = state.query.trim();
   const eligible = query
     ? sortedRows
-    : sortedRows.filter((entry) => visible.has(entry.id));
+    : sortedRows.filter(isVisible);
   matches = catalogSearch(eligible, query, searchIndexes);
   if (query) prioritizeNames(query);
   const selected = matches.findIndex((entry) => entry.id === state.selected);
@@ -174,20 +334,26 @@ function appendResults() {
 }
 
 function applyGeometry() {
-  const rows = visibleStructures(catalog.structures, state.categories, state.depth, state.isolated);
+  const rows = visibleStructures(catalog.structures, state.systems, state.region, state.isolated);
   visible = new Set(rows.map((row) => row.id));
-  if (!visible.has(state.selected) && state.isolated === null) state.selected = null;
+  if (state.isolated === null && !isVisible(rowById.get(state.selected))) state.selected = null;
   viewer.setVisible(rows);
   isolatedBounds = state.isolated === null ? null : viewer.boundsFor(state.isolated);
   if (state.section !== 'off') updateSection();
-  updateFilterUI();
-  updateDepth();
+  updateSystemBar();
   updateReadout();
   updateSelection();
   $('visibleCount').textContent = rows.length === 1
     ? '1 structură vizibilă'
     : labels.format(rows.length) + ' structuri vizibile';
-  showNotice(rows.length ? '' : 'Activează un sistem sau alege o structură din catalog.');
+  showNotice(rows.length ? '' : state.region === 'all'
+    ? 'Pornește un sistem din bară sau alege o structură din catalog.'
+    : 'Niciun sistem pornit nu are structuri în regiunea aleasă.');
+}
+
+function isVisible(entry) {
+  return Boolean(entry && (visible.has(entry.id) ||
+    (entry.count === 0 && entry.members.some((id) => visible.has(id)))));
 }
 
 function select(id, fromCatalog = false) {
@@ -199,17 +365,16 @@ function select(id, fromCatalog = false) {
     return;
   }
   state.selected = id;
-  if (state.isolated !== null && visible.has(id)) {
+  if (state.isolated !== null && isVisible(entry)) {
     // Keep the context of an isolated joint while examining one of its members.
     updateSelection();
     updateCatalogSelection();
-  } else if (state.isolated !== null && !visible.has(id)) {
+  } else if (state.isolated !== null) {
     state.isolated = id;
     applyGeometry();
     renderCatalog(false);
-  } else if (!visible.has(id)) {
-    state.categories.add(entry.category);
-    state.depth = Math.min(state.depth, entry.depth);
+  } else if (!isVisible(entry)) {
+    reveal(entry);
     applyGeometry();
     renderCatalog(false);
   } else {
@@ -217,6 +382,26 @@ function select(id, fromCatalog = false) {
     updateCatalogSelection();
   }
   if (fromCatalog) viewer.focus(id);
+}
+
+// Turn on the system of a hidden structure and raise its level just enough to show it.
+function reveal(entry) {
+  const rows = entry.count === 0 ? entry.members.map((id) => rowById.get(id)).filter(Boolean) : [entry];
+  for (const row of rows) {
+    if (systemShows(row, state.systems)) continue;
+    const keys = [row.system, ...(row.alsoIn || [])].filter((key) => state.systems[key]);
+    const key = keys.find((candidate) => state.systems[candidate].on) || keys[0];
+    if (!key) continue;
+    const system = state.systems[key];
+    // A system that was off opens exactly at the structure's level, so nothing more superficial hides it.
+    system.level = system.on ? Math.max(system.level, row.level) : row.level;
+    system.on = true;
+    announceLevel(key);
+  }
+  if (state.region !== 'all' && !rows.some((row) => row.regions?.includes(state.region))) {
+    state.region = 'all';
+    $('regionSelect').value = 'all';
+  }
 }
 
 function updateCatalogSelection() {
@@ -227,7 +412,7 @@ function updateCatalogSelection() {
 }
 
 function describe(entry) {
-  return descriptions.items?.[entry.id] || descriptions.byEnglish?.[entry.english] || null;
+  return descriptions.items?.[entry.descriptionId || entry.id] || descriptions.byEnglish?.[entry.english] || null;
 }
 
 function element(tag, className, text) {
@@ -246,7 +431,7 @@ function renderInfo(entry) {
   const kind = element('div', 'info-kind');
   const dot = span('', 'category-dot');
   dot.style.setProperty('--category', colorFor(entry));
-  kind.append(dot, document.createTextNode(categoryTitle(entry) + (entry.side ? ' · ' + entry.side : '')));
+  kind.append(dot, document.createTextNode([categoryTitle(entry), entry.side, systems[entry.system]?.label].filter(Boolean).join(' · ')));
   const title = element('h2', '', structureName(entry));
   title.id = 'infoName';
   const close = element('button', 'icon-only');
@@ -286,7 +471,7 @@ function renderInfo(entry) {
 function updateReadout() {
   const lines = [
     ['Corp', BODY === 'f' ? 'feminin' : 'masculin'],
-    ['Strat', catalog.layers[state.depth]],
+    ['Regiune', state.region === 'all' ? 'corp întreg' : regions[state.region].toLowerCase()],
     ['Plan', state.section === 'off' ? '—' : sectionModes[state.section].label + ' ' + percentLabel.format(state.positions.get(state.section)) + '%'],
   ];
   $('readout').replaceChildren(...lines.map(([key, value]) => {
@@ -312,18 +497,11 @@ function updateSelection() {
   viewer.setSelection(state.selected, state.isolated !== null);
 }
 
-function updateDepth() {
-  const range = $('depthRange');
-  range.value = state.depth;
-  range.style.setProperty('--range-percent', 100 * state.depth / Math.max(1, catalog.layers.length - 1) + '%');
-  $('depthValue').textContent = catalog.layers[state.depth];
-  range.setAttribute('aria-valuetext', catalog.layers[state.depth]);
-}
-
 function updateSection() {
   for (const button of sectionButtons) button.setAttribute('aria-pressed', String(button.dataset.section === state.section));
   const mode = sectionModes[state.section];
-  $('sectionIndicator').hidden = !mode;
+  $('sectionActions').hidden = !mode;
+  $('sectionRangeRow').hidden = !mode;
   $('sectionRange').disabled = !mode;
   $('alignButton').disabled = !mode;
   $('flipButton').disabled = !mode;
@@ -355,20 +533,10 @@ function updateSection() {
   range.setAttribute('aria-valuetext', reading);
   $('sectionStart').textContent = mode.negative;
   $('sectionEnd').textContent = mode.positive;
-  const bounds = isolatedBounds || catalog.bounds;
+  const bounds = isolatedBounds || catalog.regions[state.region]?.bounds || catalog.bounds;
   viewer.setSection(mode.axis, sectionPosition(bounds, mode.axis, percent), state.sign, bounds);
   updateReadout();
   if (state.slice) $('sliceBadge').textContent = 'Felie 2D · ' + mode.label;
-}
-
-function setTab(tab, focus = false) {
-  for (const item of tabs) {
-    const active = item === tab;
-    item.setAttribute('aria-selected', String(active));
-    item.tabIndex = active ? 0 : -1;
-    $(item.getAttribute('aria-controls')).hidden = !active;
-  }
-  if (focus) tab.focus();
 }
 
 function setPan(enabled) {
@@ -379,8 +547,9 @@ function setPan(enabled) {
 }
 
 function resetAtlas() {
-  state.categories = getInitialCategories();
-  state.depth = initialDepth;
+  state.systems = initialSystems();
+  state.region = 'all';
+  $('regionSelect').value = 'all';
   state.selected = null;
   state.isolated = null;
   state.section = 'off';
@@ -390,12 +559,13 @@ function resetAtlas() {
   state.limit = PAGE_SIZE;
   for (const mode of Object.keys(sectionModes)) state.positions.set(mode, 50);
   $('structureSearch').value = '';
-  setTab($('depthTab'));
+  clearTimeout(toastTimer);
+  $('levelToast').classList.remove('is-shown');
   setPan(false);
   updateSection();
   applyGeometry();
   renderCatalog();
-  requestAnimationFrame(() => { viewer.resize(); viewer.look('front'); });
+  requestAnimationFrame(() => { viewer.resize(); frameBody(VIEWS.front); });
 }
 
 function showNotice(message, reload = false, loading = false) {
@@ -441,45 +611,19 @@ function updateOrientation(camera) {
 
 function addControls() {
   const live = [
-    'resetButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton', 'depthTab', 'sectionTab',
-    'depthRange', 'structureSearch', 'allCategories',
+    'resetButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton', 'structureSearch', 'regionSelect',
   ];
   for (const id of live) $(id).disabled = false;
   for (const button of viewButtons) {
     button.disabled = false;
-    button.addEventListener('click', () => viewer.look(button.dataset.view));
+    button.addEventListener('click', () => state.region === 'all'
+      ? frameBody(VIEWS[button.dataset.view])
+      : viewer.fit(regionBox(state.region), VIEWS[button.dataset.view]));
   }
   for (const button of sectionButtons) button.addEventListener('click', () => {
     state.section = button.dataset.section;
     state.sign = 1;
     updateSection();
-  });
-  for (const tab of tabs) {
-    tab.addEventListener('click', () => setTab(tab));
-    tab.addEventListener('keydown', (event) => {
-      const move = ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key);
-      if (!move) return;
-      event.preventDefault();
-      if (event.key === 'Home') setTab(tabs[0], true);
-      else if (event.key === 'End') setTab(tabs[1], true);
-      else setTab(tabs.find((item) => item !== tab), true);
-    });
-  }
-  $('allCategories').addEventListener('click', () => {
-    const hideAll = state.isolated === null && state.categories.size === availableCategories.length && state.depth === 0;
-    state.categories = hideAll ? new Set() : new Set(availableCategories);
-    state.depth = 0;
-    state.isolated = null;
-    state.limit = PAGE_SIZE;
-    applyGeometry();
-    renderCatalog();
-  });
-  $('depthRange').addEventListener('input', (event) => {
-    state.depth = Number(event.target.value);
-    state.isolated = null;
-    state.limit = PAGE_SIZE;
-    applyGeometry();
-    renderCatalog();
   });
   $('sectionRange').addEventListener('input', (event) => {
     state.positions.set(state.section, Number(event.target.value));
@@ -508,7 +652,7 @@ function addControls() {
   $('fitButton').addEventListener('click', () => {
     if (state.slice) viewer.slice.fit();
     else if (state.selected) viewer.focus(state.selected);
-    else viewer.fit();
+    else frameRegion();
   });
   $('isolateButton').addEventListener('click', () => {
     const restore = state.isolated !== null;
@@ -516,7 +660,7 @@ function addControls() {
     state.limit = PAGE_SIZE;
     applyGeometry();
     renderCatalog();
-    if (restore) viewer.fit();
+    if (restore) frameRegion();
     else viewer.focus(state.isolated);
   });
   $('clearButton').addEventListener('click', () => {
@@ -524,7 +668,7 @@ function addControls() {
     state.isolated = null;
     state.selected = null;
     applyGeometry();
-    if (restore) { renderCatalog(); viewer.fit(); }
+    if (restore) { renderCatalog(); frameRegion(); }
     else updateCatalogSelection();
   });
   $('structureSearch').addEventListener('input', (event) => {
@@ -550,7 +694,9 @@ function waitFrame() {
 }
 
 async function getAsset(path, binary = false, optional = false) {
-  const response = await fetch('./assets/' + (['catalog.json', 'positions.bin', 'normals.bin'].includes(path) ? BODY_BASE : '') + path);
+  const femaleGeometry = BODY === 'f' && ['catalog.json', 'positions.bin', 'normals.bin'].includes(path);
+  const location = femaleGeometry ? 'female/' + path + '?v=' + FEMALE_ASSET_VERSION : path;
+  const response = await fetch('./assets/' + location);
   if (!response.ok) {
     if (optional) return null;
     throw new Error('Fișierul ' + path + ' nu este disponibil.');
@@ -574,24 +720,27 @@ async function start() {
       return [meta, pos, norm];
     });
     validateCatalog(metadata, data);
+    prepareCatalog(metadata);
     showNotice('Se pregătește scena 3D…', false, true);
     await waitFrame();
     catalog = metadata;
     const unsorted = catalog.structures;
-    const present = new Set(unsorted.map((entry) => entry.category));
-    availableCategories = Object.keys(categories).filter((category) => present.has(category));
     rowById = new Map(unsorted.map((entry) => [entry.id, entry]));
     searchIndexes = new Map(unsorted.map((entry) => [entry.id, searchIndex(entry)]));
     sortedRows = [...unsorted].sort((a, b) => romSort.compare(structureTitle(a), structureTitle(b)));
-    initialDepth = present.has('skin') && catalog.layers.length > 1 ? 1 : 0;
     const positions = new Float32Array(data);
     const normals = normalData?.byteLength === positions.length ? new Int8Array(normalData) : null;
     viewer = new Viewer($('scene'), catalog, positions, normals, (id) => select(id), updateOrientation, (available) => {
       showNotice(available ? '' : 'Safari a întrerupt randarea 3D.', !available);
     });
-    $('depthRange').max = catalog.layers.length - 1;
+    prepareRegions(catalog);
     $('orientation').hidden = false;
-    buildFilters();
+    buildSystemBar();
+    buildRegions();
+    const bar = document.querySelector('.systems-panel');
+    const edge = () => bar.classList.toggle('at-end', bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - 4);
+    bar.addEventListener('scroll', edge, { passive: true });
+    new ResizeObserver(edge).observe(bar);
     addControls();
     resetAtlas();
   } catch (error) {
@@ -615,7 +764,13 @@ for (const button of document.querySelectorAll('[data-body]')) {
     location.assign(url);
   });
 }
-if (BODY === 'f') document.title = 'Atlas anatomic 3D · corp feminin';
+if (BODY === 'f') {
+  document.title = 'Atlas anatomic 3D · corp feminin';
+  $('modelSource').textContent = 'Corpul feminin folosește Human Reference Atlas și segmentări din Visible Human Female.';
+  for (const link of document.querySelectorAll('[data-model-credits]')) {
+    link.href = './assets/female/CREDITE-HRA.txt';
+  }
+}
 
 $('helpButton').addEventListener('click', () => $('helpDialog').showModal());
 $('helpClose').addEventListener('click', () => $('helpDialog').close());

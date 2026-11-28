@@ -28,3 +28,13 @@ Modificări: selecție de organe, aliniere la scheletul Z-Anatomy, denumiri în 
 Descrieri
 Texte originale, redactate după informațiile din Frank H. Netter, „Atlas de anatomie a omului”, ediția a 3-a (ed. în limba română).
 Nu sunt reproduse imagini sau texte din atlas; numerele de planșă sunt doar trimiteri pentru studiu.
+
+Corp feminin complet (actualizare)
+- Human Reference Atlas, Female v1.10 și v1.5 — Kristen Browne și Heidi Schlehlein, HuBMAP. CC BY 4.0.
+- Membrul inferior: Andreassen et al., Visible Human Female Lower Extremity (https://digitalcommons.du.edu/visiblehuman/1/). CC BY 4.0.
+- Oase: BoneHub Visible Human Female (Alavi & Asseln), https://doi.org/10.57967/hf/10464. CC BY 4.0.
+- Structuri adaptate din Z-Anatomy (https://www.z-anatomy.com/): geometria masculină deformată non-rigid în corpul feminin, simplificată și corectată. Părțile adaptate rămân sub CC BY-SA 4.0.
+- Organe genitale externe, uretră și perineu superficial: modelate pentru acest atlas pe reperele corpului HRA; vaginul HRA remodelat în treimea inferioară, tegumentul sculptat în regiunea vulvară. CC BY 4.0.
+
+Aspect
+- Materialele, iluminarea și ocluzia ambientală sunt create pentru acest atlas (fără texturi preluate).

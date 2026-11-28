@@ -230,11 +230,12 @@ export class SliceView {
         if (trail.closed) path.closePath();
       }
       const painted = this.colorFor(row);
-      context.fillStyle = row.id === this.selected ? '#ffd58b' : painted;
+      const selected = this.selected?.has(row.id);
+      context.fillStyle = selected ? '#ffd58b' : painted;
       context.globalAlpha = .86;
       context.fill(closed, 'evenodd');
       context.globalAlpha = .96;
-      context.strokeStyle = row.id === this.selected ? '#ffe6bc' : painted;
+      context.strokeStyle = selected ? '#ffe6bc' : painted;
       context.lineWidth = 1.35;
       context.stroke(closed);
       context.stroke(outline);
