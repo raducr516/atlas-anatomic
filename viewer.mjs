@@ -93,12 +93,13 @@ const fragmentShade = /* glsl */ `
 
     float ao = isolated ? vAO.x : vAO.y;
     ao = mix(1.0, ao * ao * (3.0 - 2.0 * ao), aoStrength);
+    float effAo = kind == 16 ? mix(1.0, ao, .40) : kind == 18 ? mix(1.0, ao, .65) : ao;
 
-    vec3 sssTint = kind == 1 ? vec3(1.0, .78, .58) : kind == 7 ? vec3(1.0, .62, .52) : kind == 4 || kind == 5 ? vec3(1.0, .8, .7) : vec3(1.0, .4, .3);
+    vec3 sssTint = kind == 1 || kind == 16 ? vec3(1.0, .82, .66) : kind == 7 ? vec3(1.0, .62, .52) : kind == 4 || kind == 5 ? vec3(1.0, .8, .7) : vec3(1.0, .4, .3);
     bool isChosen = chosen == vKey || definition.a > .75;
     bool isMember = !isChosen && definition.a > .25;
-    float lift = isChosen ? 1.10 : isMember ? 1.06 : 1.0;
-    vec3 color = shadeSurface(n, worldN, s.albedo * lift, clamp(s.rough, .05, 1.0), spec, wrap, sssTint, ao, s.cavity);
+    float lift = isChosen ? 1.10 : isMember ? 1.07 : 1.0;
+    vec3 color = shadeSurface(n, worldN, s.albedo * lift, clamp(s.rough, .05, 1.0), spec, wrap, sssTint, effAo, s.cavity);
     if (cutInside) color *= .55;
 
     float nv = max(n.z, 0.0);
@@ -157,6 +158,62 @@ const outlineFragment = /* glsl */ `
   void main() {
     clipSurface();
     outColor = vec4(color * opacity, opacity);
+  }
+`;
+const fragmentGhost = /* glsl */ `
+  ${fragmentCommon}
+  uniform sampler2D palette;
+  uniform int chosen;
+  uniform bool smoothSurface;
+  in vec3 vView;
+  in vec3 vNormal;
+  out vec4 shaded;
+  ${shadingChunk}
+  ${lightingChunk}
+  void main() {
+    clipSurface();
+    ivec2 cell = ivec2(vKey % 256, vKey / 256);
+    vec4 definition = texelFetch(palette, cell, 0);
+    vec3 faceNormal = normalize(cross(dFdx(vView), dFdy(vView)));
+    vec3 n = smoothSurface && dot(vNormal, vNormal) > 0.001 ? normalize(vNormal) : faceNormal;
+    if (dot(n, faceNormal) < 0.0) n = -n;
+    vec3 worldN = transpose(mat3(viewMatrix)) * n;
+    vec3 albedo = toLinear(definition.rgb);
+    bool isChosen = chosen == vKey || definition.a > .75;
+    vec3 color = shadeSurface(n, worldN, albedo * (isChosen ? 1.12 : .95), .42, .65, .35, vec3(1.0, .75, .65), 1.0, 1.0);
+    float nv = max(n.z, 0.0);
+    float fres = pow(1.0 - nv, 2.1);
+    if (isChosen) color += accent * (fres * .9 + .05);
+    else if (hovered == vKey) color += vec3(.55, .78, .95) * (fres * .7 + .05);
+    color *= exposure;
+    color = toneMode == 1 ? toneACES(color) : toneNeutral(color);
+    float alpha = clamp((isChosen ? .26 : .15) + fres * .36, .14, .56);
+    shaded = vec4(toSRGB(color), alpha);
+  }
+`;
+const attachmentVertex = /* glsl */ `
+  out vec3 vPosition;
+  out vec3 vView;
+  void main() {
+    vPosition = position;
+    vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+    vView = viewPosition.xyz;
+    gl_Position = projectionMatrix * viewPosition;
+  }
+`;
+const attachmentFragment = /* glsl */ `
+  uniform vec4 cuttingPlane;
+  uniform vec3 patchColor;
+  in vec3 vPosition;
+  in vec3 vView;
+  out vec4 outColor;
+  void main() {
+    if (dot(cuttingPlane.xyz, vPosition) + cuttingPlane.w > 0.0) discard;
+    vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));
+    float lit = 0.48 + 0.52 * max(dot(n, normalize(vec3(-.45, .6, .66))), 0.0);
+    float rim = pow(1.0 - max(abs(n.z), 0.0), 2.0);
+    vec3 c = patchColor * lit + patchColor * rim * 0.35;
+    outColor = vec4(c, 0.88);
   }
 `;
 
@@ -321,6 +378,46 @@ export class Viewer {
     pickMesh.frustumCulled = false;
     this.pickScene.add(pickMesh);
 
+    // translucent "ghost" pass (shares vertex buffers, own dynamic index, depthWrite off)
+    this.ghostIndices = new Uint32Array(keys.length);
+    this.ghostGeometry = new THREE.BufferGeometry();
+    this.ghostGeometry.setAttribute('position', geometry.getAttribute('position'));
+    if (normals) this.ghostGeometry.setAttribute('normal', geometry.getAttribute('normal'));
+    this.ghostGeometry.setAttribute('anatomyKey', keyAttribute);
+    this.ghostGeometry.setIndex(new THREE.BufferAttribute(this.ghostIndices, 1).setUsage(THREE.DynamicDrawUsage));
+    this.ghostGeometry.setDrawRange(0, 0);
+    const ghostMaterial = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader, fragmentShader: fragmentGhost, side: THREE.FrontSide,
+      uniforms: this.uniforms, transparent: true, depthWrite: false, toneMapped: false,
+    });
+    this.ghostMesh = new THREE.Mesh(this.ghostGeometry, ghostMaterial);
+    this.ghostMesh.frustumCulled = false;
+    this.ghostMesh.renderOrder = 1;
+    this.ghostMesh.visible = false;
+    this.scene.add(this.ghostMesh);
+    this.ghostPickScene = new THREE.Scene();
+    const ghostPickMesh = new THREE.Mesh(this.ghostGeometry, pickMaterial);
+    ghostPickMesh.frustumCulled = false;
+    this.ghostPickScene.add(ghostPickMesh);
+
+    // muscle origin (crimson) and insertion (cobalt) overlays on bone
+    this.attachmentPatches = [];
+    for (const [hexColor, order] of [['#e8454a', 1.5], ['#3b86f7', 1.6]]) {
+      const c = new THREE.Color(hexColor);
+      const patchMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: attachmentVertex, fragmentShader: attachmentFragment,
+        side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+        uniforms: { cuttingPlane: this.cutUniform, patchColor: { value: new THREE.Vector3(c.r, c.g, c.b) } },
+      });
+      const patchMesh = new THREE.Mesh(new THREE.BufferGeometry(), patchMat);
+      patchMesh.frustumCulled = false;
+      patchMesh.renderOrder = order;
+      patchMesh.visible = false;
+      this.attachmentPatches.push(patchMesh);
+      this.scene.add(patchMesh);
+    }
+
     // selection outline (shares the big vertex buffers, own small index)
     this.outlineGeometry = new THREE.BufferGeometry();
     this.outlineGeometry.setAttribute('position', geometry.getAttribute('position'));
@@ -410,6 +507,7 @@ export class Viewer {
     if (!data || data.length !== this.positions.length / 3 * 2) return;
     const attribute = new THREE.BufferAttribute(data, 2, true);
     this.geometry.setAttribute('occlusion', attribute);
+    this.ghostGeometry.setAttribute('occlusion', attribute);
     this.uniforms.hasAO.value = true;
     this.requestDraw();
   }
@@ -507,11 +605,14 @@ export class Viewer {
     return { frames: this.stats.frames, median: this.stats.median ?? null, ratio: this.stats.ratio, quality: this.qualityName, ao: this.uniforms.hasAO.value };
   }
 
-  setVisible(rows) {
+  setVisible(rows, ghostSet = null) {
     this.visible = rows;
+    this.ghostSet = ghostSet;
+    const solidRows = ghostSet?.size ? rows.filter((r) => !ghostSet.has(r.id)) : rows;
+    const ghostRows = ghostSet?.size ? rows.filter((r) => ghostSet.has(r.id)) : [];
     // outer layers first: the skin / superficial structures fill the depth buffer early,
     // so the many hidden deep structures are rejected before running the material shader
-    const ordered = rows.length > 1 ? [...rows].sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0)) : rows;
+    const ordered = solidRows.length > 1 ? [...solidRows].sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0)) : solidRows;
     let index = 0;
     for (const entry of ordered) {
       const stop = entry.start + entry.count;
@@ -524,12 +625,29 @@ export class Viewer {
       indexBuffer.needsUpdate = true;
     }
     this.geometry.setDrawRange(0, index);
+
+    // translucent ghosted structures drawn back-to-front (deepest first)
+    const ghostOrdered = ghostRows.length > 1 ? [...ghostRows].sort((a, b) => (b.depth ?? 0) - (a.depth ?? 0)) : ghostRows;
+    let gIndex = 0;
+    for (const entry of ghostOrdered) {
+      const stop = entry.start + entry.count;
+      for (let v = entry.start; v < stop; v++) this.ghostIndices[gIndex++] = v;
+    }
+    const ghostBuffer = this.ghostGeometry.getIndex();
+    ghostBuffer.clearUpdateRanges();
+    if (gIndex > 0) {
+      ghostBuffer.addUpdateRange(0, gIndex);
+      ghostBuffer.needsUpdate = true;
+    }
+    this.ghostGeometry.setDrawRange(0, gIndex);
+    this.ghostMesh.visible = gIndex > 0;
+
     this.sectionDirty ||= this.clip.axis >= 0;
     this.updateOutline();
     this.requestDraw();
   }
 
-  setSelection(id, isolated) {
+  setSelection(id, isolated, extraIds = []) {
     const selected = this.byId.get(id);
     const group = selected?.entry.count === 0;
     this.material.uniforms.chosen.value = selected?.index ?? -1;
@@ -544,11 +662,35 @@ export class Viewer {
         this.markedMembers.push(member.index);
       }
     }
+    for (const extraId of extraIds) {
+      const member = this.byId.get(extraId);
+      if (member && member.index !== selected?.index) {
+        this.colors[member.index * 4 + 3] = 160;
+        this.markedMembers.push(member.index);
+      }
+    }
     this.material.uniforms.palette.value.needsUpdate = true;
     this.selectedId = selected ? id : null;
+    this.extraSelectedIds = extraIds;
     this.updateOutline();
-    this.slice.selected = new Set(group ? selected.entry.members : [id]);
+    this.slice.selected = new Set([...(group ? selected.entry.members : [id]), ...extraIds]);
     this.slice.draw();
+    this.requestDraw();
+  }
+
+  setAttachments(attachments) {
+    const arrays = [attachments?.origin || null, attachments?.insertion || null];
+    for (let i = 0; i < 2; i++) {
+      const mesh = this.attachmentPatches[i];
+      mesh.geometry.dispose();
+      mesh.geometry = new THREE.BufferGeometry();
+      if (arrays[i]?.length) {
+        mesh.geometry.setAttribute('position', new THREE.BufferAttribute(arrays[i], 3));
+        mesh.visible = true;
+      } else {
+        mesh.visible = false;
+      }
+    }
     this.requestDraw();
   }
 
@@ -558,7 +700,9 @@ export class Viewer {
     if (record && this.geometry.getAttribute('normal')) {
       const visible = new Set(this.visible);
       const parts = record.entry.count > 0 ? [record.entry] : (record.entry.members || []).map((m) => this.byId.get(m)?.entry).filter(Boolean);
-      ranges = parts.filter((entry) => entry.count > 0 && visible.has(entry));
+      // Ghosted meshes write no depth, so an inverted-hull outline behind them would fill their interior;
+      // ghosted selections are highlighted via their translucent Fresnel rim instead.
+      ranges = parts.filter((entry) => entry.count > 0 && visible.has(entry) && !this.ghostSet?.has(entry.id));
     }
     const total = ranges.reduce((sum, entry) => sum + entry.count, 0);
     let index = this.outlineGeometry.getIndex();
@@ -628,21 +772,27 @@ export class Viewer {
     const top = Math.round(y - rect.top) - Math.floor(PICK_SIZE / 2);
     this.pickCamera.copy(this.camera);
     this.pickCamera.setViewOffset(rect.width, rect.height, left, top, PICK_SIZE, PICK_SIZE);
-    this.renderer.setRenderTarget(this.pickTarget);
-    this.renderer.render(this.pickScene, this.pickCamera);
-    this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, PICK_SIZE, PICK_SIZE, this.pickBuffer);
-    this.renderer.setRenderTarget(null);
-    let best = -1;
-    let bestDistance = Infinity;
-    for (let row = 0; row < PICK_SIZE; row++) {
-      for (let column = 0; column < PICK_SIZE; column++) {
-        const i = (row * PICK_SIZE + column) * 4;
-        if (!this.pickBuffer[i + 3]) continue;
-        const id = this.pickBuffer[i] + this.pickBuffer[i + 1] * 256 + this.pickBuffer[i + 2] * 65536 - 1;
-        const distance = (row - 3) ** 2 + (column - 3) ** 2;
-        if (id >= 0 && distance < bestDistance) { best = id; bestDistance = distance; }
+    const sampleScene = (targetScene) => {
+      this.renderer.setRenderTarget(this.pickTarget);
+      this.renderer.render(targetScene, this.pickCamera);
+      this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, PICK_SIZE, PICK_SIZE, this.pickBuffer);
+      this.renderer.setRenderTarget(null);
+      let best = -1;
+      let bestDistance = Infinity;
+      for (let row = 0; row < PICK_SIZE; row++) {
+        for (let column = 0; column < PICK_SIZE; column++) {
+          const i = (row * PICK_SIZE + column) * 4;
+          if (!this.pickBuffer[i + 3]) continue;
+          const id = this.pickBuffer[i] + this.pickBuffer[i + 1] * 256 + this.pickBuffer[i + 2] * 65536 - 1;
+          const distance = (row - 3) ** 2 + (column - 3) ** 2;
+          if (id >= 0 && distance < bestDistance) { best = id; bestDistance = distance; }
+        }
       }
-    }
+      return best;
+    };
+    // Pick solid structures first (click right through ghosted occluders!); fall back to ghosted if empty behind.
+    let best = sampleScene(this.pickScene);
+    if (best < 0 && this.ghostMesh.visible) best = sampleScene(this.ghostPickScene);
     return this.structures[best]?.id ?? null;
   }
 
@@ -678,9 +828,23 @@ export class Viewer {
     return record.groupBounds = { min: box.min.toArray(), max: box.max.toArray() };
   }
 
-  focus(id) {
+  focus(id, { isolated = this.uniforms.isolated.value } = {}) {
     if (!this.byId.has(id)) return this.fit(this.box);
-    this.fit(boxFromBounds(this.boundsFor(id)));
+    const box = boxFromBounds(this.boundsFor(id)).clone();
+    if (box.isEmpty()) return;
+    // Keep comfortable anatomical context so small structures (phalanges, branches, pelvic parts) never over-zoom.
+    const size = box.getSize(new THREE.Vector3());
+    const pad = isolated ? .38 : .88;
+    box.expandByVector(size.clone().multiplyScalar(pad / 2));
+    const minSpan = this.scale * (isolated ? .032 : .105);
+    const current = box.getSize(new THREE.Vector3());
+    const grow = new THREE.Vector3(
+      Math.max(0, minSpan - current.x) / 2,
+      Math.max(0, minSpan - current.y) / 2,
+      Math.max(0, minSpan - current.z) / 2,
+    );
+    box.expandByVector(grow);
+    void this.frame(box, { duration: 420 });
   }
 
   fitZoom(box, direction) {

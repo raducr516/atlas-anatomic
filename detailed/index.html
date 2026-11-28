@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0d10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Atlas 3D">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="../manifest.webmanifest">
+  <meta name="description" content="Modele 3D detaliate, la nivel de țesut și celulă, pentru studiul histologiei: sânge, os, vase, neuron, alveole, nefron, mușchi, celulă.">
+  <title>Modele detaliate · Atlas anatomic 3D</title>
+  <link rel="stylesheet" href="./detailed.css">
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-micro" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="2.2"/><circle cx="15" cy="14.5" r="1.6"/><path d="M13.5 8.5h.01 M8.5 15h.01"/></symbol>
+    <symbol id="i-atlas" viewBox="0 0 24 24"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5Z M3 8l9 5 9-5 M12 13v8"/></symbol>
+  </svg>
+  <header class="masthead">
+    <div class="brand">
+      <div class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#i-micro"/></svg></div>
+      <h1>Modele detaliate <span>histologie 3D</span></h1>
+    </div>
+    <nav class="head-actions">
+      <a class="quiet" href="../"><svg class="icon" aria-hidden="true"><use href="#i-atlas"/></svg><span>Înapoi la atlas</span></a>
+    </nav>
+  </header>
+
+  <section class="gallery-intro" aria-label="Despre modele">
+    <p>Scene 3D la nivel de țesut și celulă, pentru învățat histologia alături de atlasul corpului. Rotește modelul, atinge o structură pentru denumire și descriere, ascunde straturi sau deschide secțiunea.</p>
+    <span class="readout-line" id="count"></span>
+  </section>
+
+  <ul class="gallery" id="gallery"></ul>
+
+  <p class="gallery-foot">Dimensiunile sunt indicate pe fiecare model; unde structurile au scări foarte diferite, modelul este schematic. Surse și licențe: <a href="./CREDITE.md">CREDITE.md</a>.</p>
+
+  <script type="module">
+    import { MODELS } from './models/registry.mjs';
+    const list = document.getElementById('gallery');
+    document.getElementById('count').textContent = `${MODELS.length} modele`;
+    MODELS.forEach((m, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = `
+        <a class="card pending" href="./model.html?m=${m.id}">
+          <div class="card-shot">
+            <span class="card-index">${String(i + 1).padStart(2, '0')}</span>
+            <img alt="" loading="${i < 4 ? 'eager' : 'lazy'}" decoding="async" width="800" height="600">
+            <span class="card-scale"></span>
+          </div>
+          <div class="card-body"><h2></h2><p class="latin"></p><p></p></div>
+        </a>`;
+      const a = li.querySelector('a');
+      const img = li.querySelector('img');
+      img.addEventListener('load', () => a.classList.remove('pending'));
+      img.src = `./thumbs/${m.id}.jpg`;
+      li.querySelector('.card-scale').textContent = m.scale;
+      li.querySelector('h2').textContent = m.title;
+      li.querySelector('.latin').textContent = m.latin;
+      li.querySelector('.card-body p:last-child').textContent = m.blurb;
+      list.appendChild(li);
+    });
+  </script>
+</body>
+</html>

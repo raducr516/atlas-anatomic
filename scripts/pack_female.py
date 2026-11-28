@@ -316,13 +316,14 @@ class Writer:
         prepared = self.prepare(row, points, faces)
         return prepared is not None and self.emit(row, *prepared)
 
-    def emit(self, row, points, faces):
+    def emit(self, row, points, faces, normals=None):
         category = row['category']
         if category != 'skin' and row['english'] not in SURFACE_STRUCTURES:
             outside = ~inside_skin(self.skin_surface, points)
             if outside.any():
                 points = tuck(self.skin_surface, points)
                 self.tucked[row['sourceObject']] = (int(outside.sum()), int((~inside_skin(self.skin_surface, points)).sum()))
+                normals = None
         if category == 'bone':
             self.bones.append((row.get('side'), points))
         triangles = points[faces]
@@ -331,10 +332,13 @@ class Writer:
         if not valid.any():
             return False
         faces, area_normals = faces[valid], area_normals[valid]
-        vertex_normals = np.zeros_like(points)
-        for corner in range(3):
-            np.add.at(vertex_normals, faces[:, corner], area_normals)
-        vertex_normals /= np.maximum(np.linalg.norm(vertex_normals, axis=1, keepdims=True), 1e-20)
+        if normals is not None and len(normals) == len(points):
+            vertex_normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-20)
+        else:
+            vertex_normals = np.zeros_like(points)
+            for corner in range(3):
+                np.add.at(vertex_normals, faces[:, corner], area_normals)
+            vertex_normals /= np.maximum(np.linalg.norm(vertex_normals, axis=1, keepdims=True), 1e-20)
         coordinates = points[faces].astype('<f4').reshape(-1, 3)
         coordinates.tofile(self.positions)
         np.rint(vertex_normals[faces] * 127).astype('i1').tofile(self.normals)
@@ -489,7 +493,7 @@ def add_pelvis(writer, terminology, pelvis):
         row = terminology.record(english, part['category'], side, source=MODELLED, raw=f'modelat:{slug(english)}')
         row['sourceOrgan'] = part['organ'] or 'Pelvis'
         row['depth'] = part['depth']
-        if writer.emit(row, part['points'], part['faces']):
+        if writer.emit(row, part['points'], part['faces'], part.get('normals')):
             rows.append(row)
     for english, side, names, organ in PELVIS_GROUPS:
         side_title = SIDE_TITLES.get(side)
@@ -588,13 +592,35 @@ def main():
     skin_surface = vulva.skin
     # Internal genital organs, bladder, ureters, pelvic floor: rebuilt on the same landmarks.
     pelvis = Pelvis(vulva, hra_meshes((hra, supplement), LANDMARK_NODES))
+
+    def lumbar_edit(V, F):
+        """Normalize HRA's 6-vertebra lumbar spine to the standard 5 lumbar vertebrae (L1-L5) as in Netter,
+        smoothly spanning from T12-L1 (y=0.326 m) down to the L5-S1 disc above the sacrum (y=0.133 m)."""
+        P = V.copy()
+        y_top = 0.326
+        below = P[:, 1] < y_top
+        t = (y_top - P[below, 1]) / (y_top - 0.160)
+        P[below, 1] = y_top - t * (y_top - 0.133)
+        return P, F
+
+    lumbar_nodes = (
+        [f'VH_F_lumbar_vertebra_{n}' for n in range(1, 6)]
+        + [f'VH_F_intervertebral_disk_of_{o}_lumbar_vertebra' for o in ('first', 'second', 'third', 'fourth')]
+        + [f'VH_F_nucleus_pulposus_of_intervertebral_disk_of_{o}_lumbar_vertebra' for o in ('first', 'second', 'third', 'fourth')]
+    )
     edits = {'VH_F_skin': lambda *_: vulva.skin, 'VH_F_rectum': pelvis.rectum_edit,
+             'VH_F_sigmoid_colon': pelvis.sigmoid_edit,
              'VH_F_left_uterine_artery': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_artery': pelvis.uterine_vessel_edit,
-             'VH_F_left_uterine_vein': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_vein': pelvis.uterine_vessel_edit}
+             'VH_F_left_uterine_vein': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_vein': pelvis.uterine_vessel_edit,
+             **{node: lumbar_edit for node in lumbar_nodes}}
     terminology = Terminology(read_json(ROOT / 'assets/catalog.json'),
                               read_json(ROOT / 'assets/descriptions.json'))
     groups = defaultdict(list)
-    replaced = set(PELVIS_REPLACED)
+    replaced = set(PELVIS_REPLACED) | {
+        'VH_F_lumbar_vertebra_6',
+        'VH_F_intervertebral_disk_of_fifth_lumbar_vertebra',
+        'VH_F_nucleus_pulposus_of_intervertebral_disk_of_fifth_lumbar_vertebra',
+    }
     with (args.output / 'positions.bin').open('wb') as positions, (args.output / 'normals.bin').open('wb') as normals:
         writer = Writer(args.output / 'catalog.json', positions, normals, skin, skin_surface)
         add_hra(writer, hra, HRA_110, terminology, groups, replaced, edits)
@@ -602,9 +628,7 @@ def main():
         add_pelvis(writer, terminology, pelvis)
         add_hra(writer, supplement, HRA_15, terminology, groups, replaced)
         add_muscles(writer, args.source_dir, terminology, skin)
-        if args.bones:
-            add_bones(writer, args.bones, terminology)
-        # BoneHub bones + Z-Anatomy structures warped into this body (see female_fill.py).
+        # BoneHub bones (with repaired right forearm & seated elbows) + Z-Anatomy hands and soft structures.
         fill(writer, terminology, SOURCES, args.source_dir)
         add_groups(writer, terminology, groups)
         writer.finish()

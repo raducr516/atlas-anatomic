@@ -36,5 +36,6 @@ Corp feminin complet (actualizare)
 - Structuri adaptate din Z-Anatomy (https://www.z-anatomy.com/): geometria masculină deformată non-rigid în corpul feminin, simplificată și corectată. Părțile adaptate rămân sub CC BY-SA 4.0.
 - Organe genitale externe, uretră și perineu superficial: modelate pentru acest atlas pe reperele corpului HRA; vaginul HRA remodelat în treimea inferioară, tegumentul sculptat în regiunea vulvară. CC BY 4.0.
 
-Aspect
+Aspect și histologie 3D
 - Materialele, iluminarea și ocluzia ambientală sunt create pentru acest atlas (fără texturi preluate).
+- Modelele microscopice din secțiunea Histologie 3D (detailed/) sunt create procedural pentru acest atlas și distribuite sub CC BY 4.0 (vezi detailed/CREDITE.md).

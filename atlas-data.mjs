@@ -80,6 +80,126 @@ export const regions = {
   'lower-limb-l': 'Membru inferior stâng',
 };
 
+// Curated atlas presets: region + systems (level or 'max') + camera direction + optional ghosted occluders.
+export const atlasPresets = [
+  {
+    id: 'skeleton',
+    label: 'Schelet complet',
+    region: 'all',
+    direction: [0, 0, 1],
+    systems: { skeletal: 'max', connective: 1 },
+  },
+  {
+    id: 'muscles-deep',
+    label: 'Musculatură profundă',
+    region: 'all',
+    direction: [0, 0, 1],
+    systems: { skeletal: 'max', muscular: 2 },
+  },
+  {
+    id: 'muscles-superficial',
+    label: 'Musculatură superficială',
+    region: 'all',
+    direction: [0.22, 0.04, 0.97],
+    systems: { skeletal: 'max', connective: 2, muscular: 'max' },
+  },
+  {
+    id: 'cardiovascular',
+    label: 'Arbore cardiovascular',
+    region: 'all',
+    direction: [0.16, 0.05, 0.98],
+    systems: { skeletal: 1, arterial: 3, venous: 3 },
+    ghost: /sternum|manubrium|xiphoid|\brib\b/,
+  },
+  {
+    id: 'head-neck-nv',
+    label: 'Cap și gât · neurovascular',
+    region: 'head-neck',
+    direction: [0.58, 0.1, 0.81],
+    systems: { skeletal: 'max', muscular: 4, arterial: 3, venous: 3, nervous: 3, endocrine: 'max' },
+  },
+  {
+    id: 'thorax-organs',
+    label: 'Torace · inimă și plămâni',
+    region: 'thorax',
+    direction: [0.18, 0.08, 0.98],
+    systems: { skeletal: 'max', respiratory: 'max', arterial: 2, venous: 2 },
+    ghost: /sternum|manubrium|xiphoid|first rib|second rib|third rib|fourth rib|fifth rib|sixth rib/,
+  },
+  {
+    id: 'abdomen-viscera',
+    label: 'Abdomen · organe și vase mari',
+    region: 'abdomen',
+    direction: [0.15, 0.08, 0.98],
+    systems: { skeletal: 1, digestive: 2, arterial: 2, venous: 2 },
+  },
+  {
+    id: 'pelvis-urogenital',
+    label: 'Pelvis · urogenital (vedere laterală)',
+    region: 'pelvis-perineum',
+    direction: [0.94, 0.12, 0.32],
+    systems: { skeletal: 'max', urogenital: 'max', digestive: 1, arterial: 3 },
+    ghostSide: 'stânga',
+    ghost: /hip bone|ilium|ischium|pubis|femur/,
+  },
+  {
+    id: 'pelvis-perineum-inf',
+    label: 'Perineu · vedere inferioară',
+    region: 'pelvis-perineum',
+    direction: [0, -0.92, 0.39],
+    systems: { skeletal: 'max', muscular: 3, urogenital: 'max' },
+  },
+  {
+    id: 'back-deep',
+    label: 'Spate · coloană și planuri profunde',
+    region: 'back',
+    direction: [0, 0.06, -1],
+    systems: { skeletal: 'max', connective: 2, muscular: 3, nervous: 2 },
+  },
+  {
+    id: 'upper-limb-r-nv',
+    label: 'Membru sup. dr. · plex și vase',
+    region: 'upper-limb-r',
+    direction: [-0.25, 0.05, 0.96],
+    systems: { skeletal: 'max', connective: 2, muscular: 4, arterial: 4, nervous: 3 },
+  },
+  {
+    id: 'upper-limb-l-nv',
+    label: 'Membru sup. stg. · plex și vase',
+    region: 'upper-limb-l',
+    direction: [0.25, 0.05, 0.96],
+    systems: { skeletal: 'max', connective: 2, muscular: 4, arterial: 4, nervous: 3 },
+  },
+  {
+    id: 'lower-limb-r-nv',
+    label: 'Membru inf. dr. · mușchi și vase',
+    region: 'lower-limb-r',
+    direction: [-0.22, 0.04, 0.97],
+    systems: { skeletal: 'max', connective: 2, muscular: 5, arterial: 4, venous: 3, nervous: 3 },
+  },
+  {
+    id: 'lower-limb-l-nv',
+    label: 'Membru inf. stg. · mușchi și vase',
+    region: 'lower-limb-l',
+    direction: [0.22, 0.04, 0.97],
+    systems: { skeletal: 'max', connective: 2, muscular: 5, arterial: 4, venous: 3, nervous: 3 },
+  },
+];
+
+// Default preset per region when clicking "Vedere presetată" for the active region.
+export const regionDefaultPreset = {
+  all: 'skeleton',
+  'head-neck': 'head-neck-nv',
+  thorax: 'thorax-organs',
+  abdomen: 'abdomen-viscera',
+  'pelvis-perineum': 'pelvis-urogenital',
+  back: 'back-deep',
+  'upper-limb-r': 'upper-limb-r-nv',
+  'upper-limb-l': 'upper-limb-l-nv',
+  'lower-limb-r': 'lower-limb-r-nv',
+  'lower-limb-l': 'lower-limb-l-nv',
+};
+
 const ORGAN_SYSTEMS = [
   ['arterial', /heart|atri(um|al)|ventric|cardi|valve|papillary|pericard|aort/],
   ['respiratory', /lung|bronch|trache|laryn|nasal|nose|pleur|alveol|epiglott|glottis/],
@@ -180,14 +300,20 @@ export function systemShows(structure, view) {
   return shows(structure.system) || Boolean(structure.alsoIn?.some(shows));
 }
 
-export function visibleStructures(structures, view, region, isolated) {
+export function visibleStructures(structures, view, region, isolated, hidden = null, peekingHidden = false) {
   if (isolated !== null) {
     const entry = structures.find((structure) => structure.id === isolated);
     const members = new Set(entry?.members || []);
-    return structures.filter((structure) => structure.count > 0 && (structure.id === isolated || members.has(structure.id)));
+    return structures.filter((structure) => structure.count > 0 &&
+      (structure.id === isolated || members.has(structure.id)) &&
+      (peekingHidden || structure.id === isolated || !hidden?.has(structure.id)));
   }
-  return structures.filter((structure) => structure.count > 0 && systemShows(structure, view) &&
-    (region === 'all' || structure.regions?.includes(region)));
+  return structures.filter((structure) => {
+    if (structure.count <= 0) return false;
+    const inRegion = region === 'all' || structure.regions?.includes(region);
+    if (hidden?.has(structure.id)) return Boolean(peekingHidden && inRegion);
+    return systemShows(structure, view) && inRegion;
+  });
 }
 
 export function sectionPosition(bounds, axis, percent) {
@@ -268,4 +394,324 @@ function interpolate(source, begin, end, a, b, result, offset) {
     result[offset + axis] = source[begin + axis] + (source[end + axis] - source[begin + axis]) * weight;
   }
   return offset + 3;
+}
+
+// ── Etapa 2: muscle attachments, vessel/nerve branches & interactive text links ──
+
+const BONE_HINTS = [
+  [/scapul|omoplat|acromion|coracoid|glenoid|supraglenoid|infraglenoid|supraspinoas|infraspinoas|subscapular/, /scapula/],
+  [/clavicul/, /clavicle/],
+  [/humer|deltoidian|intertubercular|epicondil.*(medial|lateral)|trohle|capitul|olecranian/, /humerus/],
+  [/tuberozitatea radi|stilo.*radi|\bradiu|\bradial(?!a\b)/, /radius/],
+  [/olecran|coronoid.*uln|tuberozitatea uln|\bulna\b|\bulnar/, /ulna\b/],
+  [/metacarp/, /metacarpal/],
+  [/scafoid|semilunar|pisiform|trapez|capitat|osul cu carlig/, /scaphoid|lunate|triquetr|pisiform|trapez|capitate|hamate/],
+  [/falang/, /phalanx|phalanges/],
+  [/manubri|xifoid|\bstern/, /sternum|manubrium|xiphoid/],
+  [/\bcoast|cartilaj.*costal/, /\brib\b|costal cartilage/],
+  [/vertebr|spinos|transvers|atlas|axis|cervical|toracal|toracic|lombar/, /vertebra|atlas|axis/],
+  [/\bsacr/, /\bsacrum\b/],
+  [/coccis|coccig/, /coccyx/],
+  [/ilion|iliac|creasta iliaca|spina iliaca|fosa iliaca|coxal|acetabul/, /ilium|hip bone/],
+  [/ischion|ischiadic/, /ischium|hip bone/],
+  [/pubis|pubian|simfiz|pectine/, /pubis|hip bone/],
+  [/femur|trohanter|linia aspra|intertrohanter| supracondilian|fosa trohanteric/, /femur/],
+  [/patel|rotul/, /patella/],
+  [/tibi|condil.*tibi|maleol.*medial|linia solear/, /tibia/],
+  [/fibul|perone|maleol.*lateral/, /fibula/],
+  [/calcane|ahile/, /calcaneus/],
+  [/talus|astragal|navicular|cuboid|cuneiform|metatars/, /talus|navicular|cuboid|cuneiform|metatarsal/],
+  [/mandibul|coronoid.*mandib|unghiul mandib|menton/, /mandible/],
+  [/hioid/, /hyoid/],
+  [/mastoid|stiloid|zigomatic|temporal|occipital|frontal|parietal|sfenoid|pterigoid|maxil|orbit|palatin|craniu/, /temporal|occipital|zygomatic|maxilla|frontal|parietal|sphenoid|palatine|ethmoid|lacrimal|nasal|vomer|cranium/],
+];
+
+function matchingBonePatterns(text) {
+  const norm = normalize(text);
+  if (!norm) return [];
+  return BONE_HINTS.filter(([ro]) => ro.test(norm)).map(([, en]) => en);
+}
+
+function boxesOverlap(a, b, pad = 0) {
+  if (!a || !b) return false;
+  for (let k = 0; k < 3; k++) {
+    if (a.max[k] + pad < b.min[k] || a.min[k] - pad > b.max[k]) return false;
+  }
+  return true;
+}
+
+/**
+ * Compute 3D origin & insertion footprints on neighbouring bones for a selected muscle.
+ * Combines anatomical text hints (`details.origine`, `details.insertie`) with 3D vertex proximity.
+ */
+export function computeMuscleAttachments(positions, structures, entry, info) {
+  if (!entry || entry.category !== 'muscle') return null;
+  const byId = new Map(structures.map((s) => [s.id, s]));
+  const parts = entry.count > 0 ? [entry] : (entry.members || []).map((id) => byId.get(id)).filter((s) => s?.count > 0);
+  if (!parts.length) return null;
+
+  // Sample up to ~900 vertices across the muscle
+  const samples = [];
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const totalVerts = parts.reduce((sum, p) => sum + p.count, 0);
+  const step = Math.max(1, Math.floor(totalVerts / 900));
+  let mx = 0, my = 0, mz = 0;
+  for (const p of parts) {
+    const end = p.start + p.count;
+    for (let v = p.start; v < end; v += step) {
+      const i = v * 3;
+      const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+      samples.push(x, y, z);
+      mx += x; my += y; mz += z;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+  }
+  const n = samples.length / 3;
+  if (n < 6) return null;
+  mx /= n; my /= n; mz /= n;
+  const mBox = { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+
+  // Principal axis via power iteration
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (let i = 0; i < samples.length; i += 3) {
+    const dx = samples[i] - mx, dy = samples[i + 1] - my, dz = samples[i + 2] - mz;
+    xx += dx * dx; xy += dx * dy; xz += dx * dz; yy += dy * dy; yz += dy * dz; zz += dz * dz;
+  }
+  let ax = [0.25, 0.92, 0.2];
+  for (let k = 0; k < 20; k++) {
+    const bx = xx * ax[0] + xy * ax[1] + xz * ax[2];
+    const by = xy * ax[0] + yy * ax[1] + yz * ax[2];
+    const bz = xz * ax[0] + yz * ax[1] + zz * ax[2];
+    const len = Math.hypot(bx, by, bz) || 1;
+    ax = [bx / len, by / len, bz / len];
+  }
+  // Orient axis from anatomical origin (t=0) -> insertion (t=1):
+  // In limbs, proximal (higher Y) is origin, distal (lower Y) is insertion; in trunk-girdle, medial (|x| small) is origin.
+  const isLimb = entry.regions?.some((r) => r.includes('limb'));
+  if (isLimb) {
+    if (ax[1] > 0.15) ax = [-ax[0], -ax[1], -ax[2]];
+  } else if (Math.abs(mx) > 0.03 && Math.abs(ax[0]) > Math.abs(ax[1]) * 0.7) {
+    if (mx * ax[0] < 0) ax = [-ax[0], -ax[1], -ax[2]];
+  } else if (ax[1] > 0) {
+    ax = [-ax[0], -ax[1], -ax[2]];
+  }
+
+  let tMin = Infinity, tMax = -Infinity;
+  const proj = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const i = k * 3;
+    const t = (samples[i] - mx) * ax[0] + (samples[i + 1] - my) * ax[1] + (samples[i + 2] - mz) * ax[2];
+    proj[k] = t;
+    if (t < tMin) tMin = t;
+    if (t > tMax) tMax = t;
+  }
+  const tSpan = Math.max(tMax - tMin, 1e-4);
+
+  // Spatial hash grid (9 mm cells) for fast triangle -> muscle distance
+  const CELL = 0.009;
+  const grid = new Map();
+  for (let k = 0; k < n; k++) {
+    const i = k * 3;
+    const key = `${Math.floor(samples[i] / CELL)},${Math.floor(samples[i + 1] / CELL)},${Math.floor(samples[i + 2] / CELL)}`;
+    let bucket = grid.get(key);
+    if (!bucket) { bucket = []; grid.set(key, bucket); }
+    bucket.push(k);
+  }
+
+  const origMatchers = matchingBonePatterns(info?.details?.origine);
+  const insMatchers = matchingBonePatterns(info?.details?.insertie);
+
+  const candidates = structures.filter((s) =>
+    s.count > 0 && (s.category === 'bone' || (s.category === 'cartilage' && /costal/.test(s.english || ''))) &&
+    (!entry.side || !s.side || s.side === entry.side) &&
+    boxesOverlap(mBox, s.bounds, 0.024),
+  );
+  if (!candidates.length) return null;
+
+  const origPos = [], insertPos = [];
+  const boneIds = new Set();
+
+  for (const bone of candidates) {
+    const bName = String(bone.english || bone.name || '').toLowerCase();
+    const matchOrig = origMatchers.some((re) => re.test(bName));
+    const matchIns = insMatchers.some((re) => re.test(bName));
+    const maxDist = (matchOrig || matchIns) ? 0.019 : 0.013;
+    const maxDist2 = maxDist * maxDist;
+    const end = (bone.start + bone.count) * 3;
+
+    for (let i = bone.start * 3; i < end; i += 9) {
+      const cx = (positions[i] + positions[i + 3] + positions[i + 6]) / 3;
+      const cy = (positions[i + 1] + positions[i + 4] + positions[i + 7]) / 3;
+      const cz = (positions[i + 2] + positions[i + 5] + positions[i + 8]) / 3;
+      const gx = Math.floor(cx / CELL), gy = Math.floor(cy / CELL), gz = Math.floor(cz / CELL);
+      let bestD2 = maxDist2 + 1, bestT = 0.5;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+              const k = bucket[b], si = k * 3;
+              const ex = cx - samples[si], ey = cy - samples[si + 1], ez = cz - samples[si + 2];
+              const d2 = ex * ex + ey * ey + ez * ez;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestT = (proj[k] - tMin) / tSpan;
+              }
+            }
+          }
+        }
+      }
+      if (bestD2 > maxDist2) continue;
+      let kind = 0; // 1 = origin, 2 = insertion
+      if (matchOrig && !matchIns) {
+        if (bestT <= 0.78) kind = 1;
+      } else if (matchIns && !matchOrig) {
+        if (bestT >= 0.22) kind = 2;
+      } else if (bestT <= 0.34) {
+        kind = 1;
+      } else if (bestT >= 0.66) {
+        kind = 2;
+      }
+      if (!kind) continue;
+      const target = kind === 1 ? origPos : insertPos;
+      for (let c = 0; c < 9; c++) target.push(positions[i + c]);
+      boneIds.add(bone.id);
+    }
+  }
+
+  if (!origPos.length && !insertPos.length) return null;
+  return {
+    origin: new Float32Array(origPos),
+    insertion: new Float32Array(insertPos),
+    boneIds: [...boneIds],
+  };
+}
+
+/**
+ * Find downstream / named branches of a selected blood vessel or nerve.
+ */
+export function findBranches(positions, structures, entry, info) {
+  if (!entry || (entry.category !== 'vessel' && entry.category !== 'nerve')) return [];
+  const sameKind = (s) => s.count > 0 && s.id !== entry.id && s.category === entry.category &&
+    (entry.category !== 'vessel' || s.subtype === entry.subtype);
+
+  const found = new Set();
+  const ramuriText = normalize(info?.details?.ramuri || '');
+  if (ramuriText && ramuriText.length > 3) {
+    for (const s of structures) {
+      if (!sameKind(s)) continue;
+      if (entry.side && s.side && s.side !== entry.side) continue;
+      const base = normalize(structureName(s))
+        .replace(/^(artera|arterele|vena|venele|nervul|nervii|ramura|ramurile)\s+/, '')
+        .trim();
+      if (base.length >= 5 && ramuriText.includes(base)) found.add(s.id);
+    }
+  }
+
+  // Geometric continuation / child branches touching within 6 mm at same or finer level
+  if (entry.count > 0 && entry.bounds) {
+    const CELL = 0.006;
+    const grid = new Map();
+    const step = Math.max(1, Math.floor(entry.count / 700));
+    const end = entry.start + entry.count;
+    for (let v = entry.start; v < end; v += step) {
+      const i = v * 3;
+      const key = `${Math.floor(positions[i] / CELL)},${Math.floor(positions[i + 1] / CELL)},${Math.floor(positions[i + 2] / CELL)}`;
+      let bucket = grid.get(key);
+      if (!bucket) { bucket = []; grid.set(key, bucket); }
+      bucket.push(i);
+    }
+    const r2Max = 0.0065 * 0.0065;
+    for (const s of structures) {
+      if (!sameKind(s) || found.has(s.id)) continue;
+      if ((s.level ?? 1) < (entry.level ?? 1)) continue;
+      if (!boxesOverlap(entry.bounds, s.bounds, 0.008)) continue;
+      const sStep = Math.max(1, Math.floor(s.count / 180));
+      const sEnd = s.start + s.count;
+      let touches = false;
+      for (let v = s.start; v < sEnd && !touches; v += sStep) {
+        const i = v * 3;
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+        const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL), gz = Math.floor(z / CELL);
+        for (let dx = -1; dx <= 1 && !touches; dx++) {
+          for (let dy = -1; dy <= 1 && !touches; dy++) {
+            for (let dz = -1; dz <= 1 && !touches; dz++) {
+              const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+              if (!bucket) continue;
+              for (const pi of bucket) {
+                const d2 = (x - positions[pi]) ** 2 + (y - positions[pi + 1]) ** 2 + (z - positions[pi + 2]) ** 2;
+                if (d2 <= r2Max) { touches = true; break; }
+              }
+            }
+          }
+        }
+      }
+      if (touches) found.add(s.id);
+    }
+  }
+  return [...found];
+}
+
+function stemRo(phrase) {
+  return normalize(phrase)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\bm\.\s*/g, 'muschi ')
+    .replace(/\bmm\.\s*/g, 'muschi ')
+    .replace(/\bn\.\s*/g, 'nerv ')
+    .replace(/\ba\.\s*/g, 'arter ')
+    .replace(/\bv\.\s*/g, 'ven ')
+    .replace(/\b(muschiul|muschii)\b/g, 'muschi')
+    .replace(/\b(nervul|nervului|nervii)\b/g, 'nerv')
+    .replace(/\b(artera|arterei|arterele)\b/g, 'arter')
+    .replace(/\b(vena|venei|venele)\b/g, 'ven')
+    .replace(/\b(osul|osului)\b/g, 'os')
+    .replace(/\b(articulatia|articulatiei)\b/g, 'articulat')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3)
+    .map((w) => w.length >= 6 ? w.replace(/(ului|ilor|elor|iei|lei|ele|ale|ii|ul|le|ea|ei|a|e|i)$/, '') : w)
+    .filter((w) => w.length >= 3)
+    .join(' ');
+}
+
+/**
+ * Build a fast index for linking anatomical terms in InfoBox details (inervație, vascularizație, ramuri, articulații).
+ */
+export function buildTermLinker(structures) {
+  const entries = [];
+  for (const s of structures) {
+    const raw = structureName(s).replace(/\([^)]*\)/g, '').trim();
+    const stem = stemRo(raw);
+    if (stem.length < 5) continue;
+    entries.push({ s, stem, words: stem.split(' '), len: stem.length });
+  }
+  entries.sort((a, b) => b.len - a.len);
+
+  return function matchStructuresInText(text, preferredSide = null, allowedCategories = null) {
+    const normText = stemRo(text);
+    if (!normText) return [];
+    const results = [];
+    const usedStems = new Set();
+    for (const item of entries) {
+      if (allowedCategories && !allowedCategories.includes(item.s.category)) continue;
+      const key = item.s.category + ':' + item.stem;
+      if (usedStems.has(key)) continue;
+      if (!normText.includes(item.stem)) continue;
+      // Pick preferred side variant of the SAME category if available
+      let chosen = item.s;
+      if (preferredSide && chosen.side && chosen.side !== preferredSide) {
+        const twin = entries.find((e) =>
+          e.stem === item.stem && e.s.category === item.s.category &&
+          e.s.subtype === item.s.subtype && e.s.side === preferredSide,
+        );
+        if (twin) chosen = twin.s;
+      }
+      usedStems.add(key);
+      if (!results.some((r) => r.id === chosen.id)) results.push(chosen);
+      if (results.length >= 8) break;
+    }
+    return results;
+  };
 }

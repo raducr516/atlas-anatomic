@@ -1,50 +1,61 @@
-ATLAS ANATOMIC 3D • Corp feminin • Credite pentru organele adăugate
+ATLAS ANATOMIC 3D • Corp feminin • Surse, adaptări și licențe
 
-Human Reference Atlas (HRA) — 3D Reference Object Library, modelul feminin unificat
-„3D Reference Organ for Female United” (3d-vh-f-united, versiunea HRA v2.0)
-Kristen Browne și Heidi Schlehlein, 2023. HuBMAP / Human Reference Atlas.
-DOI: https://doi.org/10.48539/HBM352.BTSQ.586
-Fișier sursă: https://github.com/hubmapconsortium/ccf-releases/blob/main/v2.0/models/3d-vh-f-united.glb.7z
+Acest model anatomic feminin combină seturi de date deschise cu modele procedurale create pentru acest atlas.
+
+1. Human Reference Atlas (HRA) — HuBMAP, Female v1.10 și v1.5
+Kristen Browne și Heidi Schlehlein, HuBMAP / Human Reference Atlas.
+- Female v1.10: https://lod.humanatlas.io/ref-organ/united-female/v1.10/
+- Female v1.5: https://doi.org/10.48539/HBM352.BTSQ.586
 Licență: Creative Commons Attribution 4.0 International (CC BY 4.0)
 https://creativecommons.org/licenses/by/4.0/
+Structuri preluate: tegumentul feminin, organele toracice și abdominale, encefalul (parcelare Allen),
+ochiul, arborele traheobronșic, ficatul (segmentele Couinaud I–VIII), rinichii, inima și vasele mari
+(aorta ascendentă, arcul aortic, aorta toracică și abdominală, venele cave), scheletul axial (coloana
+lombară normalizată la L1–L5 conform anatomiei standard), pelvisul osos, femurul, tibia, fibula, patela,
+articulația genunchiului, glanda mamară și ganglionii limfatici.
 
-Structuri preluate din HRA (marcate cu "source": "HRA" în catalog.json):
-uter (fund, corp, istm, col), vagin și fornix vaginal, ovare, trompe uterine (ampulă, istm,
-infundibul, fimbrii), vezica urinară feminină (cu trigonul și colul vezical), porțiunea pelvină
-a ureterelor, ligamentul larg, mezovar, mezosalpinge, ligamentele proprii și suspensoare ale
-ovarului, ligamentele cardinale, uterosacrate și rotunde, arterele și venele uterine, glanda
-mamară (țesut adipos, lobi, ducte și sinusuri lactifere, areolă, mamelon, tuberculi areolari,
-ligamentele suspensoare Cooper).
+2. Membrul inferior (musculatură) — Andreassen et al., Visible Human Female Lower Extremity
+https://digitalcommons.du.edu/visiblehuman/1/
+Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+Structuri preluate: 74 de mușchi ai membrului inferior feminin, deformați radial neted pentru a se
+încadra sub tegumentul corpului HRA.
 
-Modificări (permise de CC BY 4.0, efectuate pentru acest atlas):
-- Organele pelvine au fost transformate rigid cu scară uniformă (similaritate), obținută prin
-  alinierea ICP a pelvisului osos HRA (ilion, ischion, pubis, sacru, coccis) pe oasele coxale,
-  sacrul și coccisul Z-Anatomy. Glanda mamară a fost aliniată separat, pe plămâni, apoi
-  deplasată 6 mm anterior pentru a se sprijini pe mușchiul pectoral mare.
-- Suprafețele au fost simplificate (decimare), normalele recalculate, denumiri românești adăugate.
-- Ureterele pelvine HRA au fost curbate lin pentru a continua ureterele Z-Anatomy.
-- Partea stângă/dreaptă este stabilită geometric (în sursă, ligamentele rotunde au etichetele inversate).
+3. Oase feminine reale — BoneHub Visible Human Female
+Alavi și Asseln, https://doi.org/10.57967/hf/10464
+Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+Structuri preluate: 70 de oase feminine reale (craniu și maxilar, mandibulă, clavicule, scapule, coaste,
+humerus, radius, ulnă și oasele piciorului), înregistrate pe corpul HRA. Radiusul și ulna drepte
+(incomplete în scanarea sursă) au fost reconstruite prin oglindirea celor stângi și rearticularea cotului.
 
-Restul corpului provine din Z-Anatomy (CC BY-SA 4.0) — vezi ../CREDITE.txt și ../LICENTA-Z-ANATOMY.txt.
-Din modelul masculin Z-Anatomy au fost eliminate organele genitale masculine, vasele testiculare,
-uretra masculină și vezica urinară; tegumentul a fost modificat în regiunea genitală externă.
-Licența HRA nu implică aprobarea acestui atlas de către autori sau HuBMAP.
+4. Structuri adaptate din Z-Anatomy („Z-Anatomy (adaptat)” în catalog.json)
+Gauthier Kervyn și colaboratorii Z-Anatomy — https://www.z-anatomy.com/
+Versiunea sursă 7be0bfc49409b45fda74bf86fc13086fad0f4df2 (derivată din BodyParts3D, CC BY-SA 2.1 JP).
+Licență: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/ (vezi ../CREDITE.txt și ../LICENTA-Z-ANATOMY.txt).
+Modificări: mușchii membrului superior, capului, gâtului și trunchiului, oasele mâinilor (27 pe fiecare
+mână, articulate pe degetele tegumentului feminin), vasele și nervii periferici, ligamentele, capsulele
+articulare, cartilajele costale, osul hioid, oscioarele urechii, esofagul, stomacul, tiroida,
+paratiroidele, suprarenalele și hipofiza au fost deformate non-rigid (skinning osos și spline thin-plate
+3D pe repere osoase, viscerale și cutanate), simplificate și ajustate sub piele. Structurile urogenitale
+masculine au fost excluse. Părțile adaptate rămân sub licența CC BY-SA 4.0.
 
----------------------------------------------------------------------------------------------
-Completarea corpului feminin (scripts/female_fill.py)
+5. Organe pelvine, perineu și organe genitale externe modelate original („Modelat” în catalog.json)
+Create procedural pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py) pe reperele
+anatomice ale corpului HRA: vulva (muntele pubian, labiile mari și mici, vestibulul vaginal, orificiile
+uretral și vaginal), clitorisul (gland, corp, rădăcini), bulbii vestibulari, glandele vestibulare mari
+(Bartholin), uretra feminină, vaginul, uterul (exocol, endocol, istm, corp, fund), trompele uterine cu
+infundibul și fimbrii, ovarele și corpul galben, ligamentele rotunde, proprii și suspensoare ale ovarului,
+ligamentul larg, mezosalpinxul și mezovarul, vezica urinară (cu trigonul și orificiile ureterale),
+ureterele, ligamentul ombilical median, canalul anal, sfincterul anal extern, ridicătorul anal și mușchii
+perineului superficial; tegumentul HRA a fost sculptat în regiunea vulvară, iar rectul și colonul sigmoid
+au fost ajustate local.
+Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
-Oase reale feminine: BoneHub Visible Human Female (Alavi & Asseln), https://doi.org/10.57967/hf/10464,
-CC BY 4.0 — craniu și maxilar, mandibulă, coaste, claviculă, scapulă, humerus, radius, ulnă, oasele
-mâinii și ale piciorului; înregistrate rigid pe corpul HRA. Radiusul și ulna drepte (scanare
-incompletă) au fost înlocuite cu cele stângi, oglindite și așezate pe humerusul drept.
-
-Structuri adaptate din Z-Anatomy („Z-Anatomy (adaptat)" în catalog.json): mușchii trunchiului,
-capului, gâtului și membrelor superioare, vasele și nervii membrelor și ai capului/gâtului,
-ligamente, capsule articulare, cartilaje costale, osul hioid, oscioarele urechii, esofag, stomac,
-tiroidă, paratiroide, glande suprarenale, hipofiză etc.
-Sursa: Z-Anatomy (Gauthier Kervyn), https://www.z-anatomy.com/, licență CC BY-SA 4.0
-(https://creativecommons.org/licenses/by-sa/4.0/). Modificări: geometria modelului masculin a fost
-deformată non-rigid în corpul feminin (blend de transformări osoase + spline thin-plate pe repere
-osoase, viscerale și cutanate), simplificată, corectată local (cartilaje costale, contact cu
-organele HRA) și menținută sub piele. Structurile genitale masculine nu au fost preluate. Părțile
-adaptate rămân sub CC BY-SA 4.0.
+6. Materiale, iluminare, ocluzie ambientală și descrieri
+- Materialele procedurale (materials.mjs), iluminarea și ocluzia ambientală (scripts/bake_ao.py) sunt
+  create original pentru acest atlas, fără texturi externe.
+- Descrierile sunt texte originale în limba română, redactate după informațiile din Frank H. Netter,
+  „Atlas de anatomie a omului”, ediția a 3-a; nu sunt reproduse texte sau imagini din atlas, ci doar
+  numerele de planșă.
+- Randare 3D: three.js și OrbitControls (licența MIT, ../vendor/THREE-LICENSE.txt).
+Licențele surselor nu implică aprobarea acestui atlas de către autorii inițiali sau de către HuBMAP.

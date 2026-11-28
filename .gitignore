@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
-detailed/
+.DS_Store
+CONTINUARE.md

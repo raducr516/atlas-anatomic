@@ -445,17 +445,18 @@ TERMS.update({
     'neck of pancreas': ('Colul pancreasului', 'Collum pancreatis'),
     'body of pancreas': ('Corpul pancreasului', 'Corpus pancreatis'),
     'tail of pancreas': ('Coada pancreasului', 'Cauda pancreatis'),
-    # Liver
-    'caudate lobe of liver': ('Lobul caudat (segmentul I)', 'Lobus caudatus'),
+    # Liver (Couinaud segments I-VIII, Terminologia Anatomica)
+    'caudate lobe of liver': ('Lobul caudat (segmentul I)', 'Lobus caudatus (Segmentum posterius, I)'),
     'quadrate lobe of liver': ('Lobul pătrat', 'Lobus quadratus'),
-    'superomedial segment': ('Segmentul hepatic superomedial',),
-    'superomedial segment1': ('Segmentul hepatic superomedial · porțiunea a doua',),
-    'inferomedial segment': ('Segmentul hepatic inferomedial',),
+    'posterior lateral hepatic segment': ('Segmentul hepatic lateral stâng posterior (II)', 'Segmentum posterius laterale sinistrum (II)'),
+    'anterior lateral hepatic segment': ('Segmentul hepatic lateral stâng anterior (III)', 'Segmentum anterius laterale sinistrum (III)'),
+    'medial superior hepatic segment': ('Segmentul hepatic medial stâng superior (IVa)', 'Segmentum mediale sinistrum superius (IVa)'),
+    'medial inferior hepatic segment': ('Segmentul hepatic medial stâng inferior (IVb)', 'Segmentum mediale sinistrum inferius (IVb)'),
     'anterolateral segment': ('Segmentul hepatic lateral stâng anterior (III)', 'Segmentum anterius laterale sinistrum (III)'),
-    'anteroinferior segment': ('Segmentul hepatic anterior inferior (V)', 'Segmentum anterius mediale dextrum (V)'),
-    'posteroinferior segment': ('Segmentul hepatic posterior inferior (VI)', 'Segmentum anterius laterale dextrum (VI)'),
-    'posterosuperior segment': ('Segmentul hepatic posterior superior (VII)', 'Segmentum posterius laterale dextrum (VII)'),
-    'anterosuperior segment': ('Segmentul hepatic anterior superior (VIII)', 'Segmentum posterius mediale dextrum (VIII)'),
+    'anteroinferior segment': ('Segmentul hepatic anterior inferior drept (V)', 'Segmentum anterius inferius (V)'),
+    'posteroinferior segment': ('Segmentul hepatic posterior inferior drept (VI)', 'Segmentum posterius inferius (VI)'),
+    'posterosuperior segment': ('Segmentul hepatic posterior superior drept (VII)', 'Segmentum posterius superius (VII)'),
+    'anterosuperior segment': ('Segmentul hepatic anterior superior drept (VIII)', 'Segmentum anterius superius (VIII)'),
     'capsule of the liver': ('Capsula fibroasă a ficatului (Glisson)', 'Tunica fibrosa hepatis'),
     'bare area of liver': ('Aria nudă a ficatului', 'Area nuda hepatis'),
     'diaphragmatic surface of liver': ('Fața diafragmatică a ficatului', 'Facies diaphragmatica hepatis'),
@@ -508,6 +509,8 @@ TERMS.update({
     'ascending aorta': ('Aortă ascendentă', 'Aorta ascendens'),
     'arch of aorta': ('Arcul aortei', 'Arcus aortae'),
     'descending aorta': ('Aortă descendentă', 'Aorta descendens'),
+    'thoracic aorta': ('Aortă toracică', 'Pars thoracica aortae'),
+    'abdominal aorta': ('Aortă abdominală', 'Pars abdominalis aortae'),
     'brachiocephalic trunk': ('Trunchi brahiocefalic', 'Truncus brachiocephalicus'),
     'common carotid artery plus branches': ('Artera carotidă comună și ramurile ei', 'Arteria carotis communis'),
     'subclavian artery': ('Artera subclavie', 'Arteria subclavia'),
@@ -636,14 +639,13 @@ ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII
 ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth',
             'ninth', 'tenth', 'eleventh', 'twelfth']
 SPINE = {'cervical': ('C', 7, 'cervicalis', 'cervical'), 'thoracic': ('T', 12, 'thoracica', 'toracic'),
-         'lumbar': ('L', 6, 'lumbalis', 'lombar')}
-NEXT = {('C', 7): 'T1', ('T', 12): 'L1', ('L', 6): 'S1'}
+         'lumbar': ('L', 5, 'lumbalis', 'lombar')}
+NEXT = {('C', 7): 'T1', ('T', 12): 'L1', ('L', 5): 'S1'}
 for region, (letter, count, latin, romanian) in SPINE.items():
     for n in range(1, count + 1):
         level, below = f'{letter}{n}', NEXT.get((letter, n), f'{letter}{n + 1}')
         # HRA names the vertebrae "<Region> vertebra n" (cervical ones "Mammalian cervical vertebra n").
-        vertebra = (f'Vertebra {level}' + (' (lombară supranumerară)' if level == 'L6' else ''),
-                    f'Vertebra {latin} {ROMAN[n - 1]}')
+        vertebra = (f'Vertebra {level}', f'Vertebra {latin} {ROMAN[n - 1]}')
         TERMS[f'{region} vertebra {n}'] = vertebra
         TERMS[f'mammalian {region} vertebra {n}'] = vertebra
         # HRA's "disc of the n-th vertebra" lies below that vertebra.
@@ -686,6 +688,14 @@ ENGLISH_BY_NODE = {
     'VH_F_sacrum': 'Sacrum',
     'VH_F_superior_rectal_vein': 'Superior rectal vein',
     'Yao_blood_vasculature': 'Vascular network of lymph node',
+    'VH_F_descending_aorta_a': 'Thoracic aorta',
+    'VH_F_descending_aorta_b': 'Abdominal aorta',
+    'VH_F_left_superomedial_segment': 'Left posterior lateral hepatic segment',
+    'VH_F_left_anterolateral_segment': 'Left anterior lateral hepatic segment',
+    'VH_F_left_superomedial_segment1': 'Left medial superior hepatic segment',
+    'VH_F_left_inferomedial_segment': 'Left medial inferior hepatic segment',
+    'VH_F_intervertebral_disk_of_sixth_lumbar_vertebra': 'Intervertebral disc of fifth lumbar vertebra',
+    'VH_F_nucleus_pulposus_of_intervertebral_disk_of_sixth_lumbar_vertebra': 'Nucleus pulposus of intervertebral disc of fifth lumbar vertebra',
 }
 
 # Assembly labels are explicit. Display systems and training groups stay out of the catalog.

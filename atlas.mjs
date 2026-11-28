@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import {
-  categories, catalogSearch, normalize, prepareCatalog, prepareRegions, regions, searchIndex, sectionModes,
+  atlasPresets, buildTermLinker, categories, catalogSearch, computeMuscleAttachments, findBranches,
+  normalize, prepareCatalog, prepareRegions, regionDefaultPreset, regions, searchIndex, sectionModes,
   sectionPosition, structureName, systemShows, systems, validateCatalog, visibleStructures,
 } from './atlas-data.mjs';
 import { colorFor, Viewer } from './viewer.mjs';
@@ -13,6 +14,7 @@ const labels = new Intl.NumberFormat('ro-RO');
 const percentLabel = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 1 });
 const romSort = new Intl.Collator('ro', { sensitivity: 'base', numeric: true });
 const PAGE_SIZE = 65;
+const MAX_UNDO = 32;
 
 const state = {
   // key → { on, level }: a structure shows when its system is on and its level ≤ the system's level.
@@ -20,6 +22,11 @@ const state = {
   region: 'all',
   selected: null,
   isolated: null,
+  hidden: new Set(),
+  ghosted: new Set(),
+  peekingHidden: false,
+  showAttachments: true,
+  activeLandmark: null,
   section: 'off',
   positions: new Map(Object.keys(sectionModes).map((mode) => [mode, 50])),
   sign: 1,
@@ -28,8 +35,9 @@ const state = {
   query: '',
   limit: PAGE_SIZE,
 };
+const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const FEMALE_ASSET_VERSION = 'vhf-1';
+const FEMALE_ASSET_VERSION = 'vhf-3';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
@@ -38,8 +46,9 @@ const DETAIL_LABELS = {
   structura: 'Structură', drenaj: 'Drenaj', continut: 'Conținut', fixare: 'Mijloace de fixare', 'drenaj limfatic': 'Drenaj limfatic',
 };
 let descriptions = { items: {}, byEnglish: {} };
-let catalog, viewer, sortedRows, rowById, searchIndexes;
+let catalog, viewer, positionsArray, sortedRows, rowById, searchIndexes, matchTerms;
 let visible = new Set();
+let effectiveGhosted = new Set();
 let matches = [];
 let renderedCount = 0;
 let isolatedBounds = null;
@@ -56,10 +65,58 @@ function icon(name) {
 }
 
 function span(text, className) {
-  const element = document.createElement('span');
-  element.className = className;
-  element.textContent = text;
-  return element;
+  const node = document.createElement('span');
+  if (className) node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// Physical member IDs for a structure or group.
+function physicalIds(entry) {
+  if (!entry) return [];
+  if (entry.count > 0) return [entry.id];
+  return (entry.members || []).filter((id) => rowById.get(id)?.count > 0);
+}
+
+function snapshotState() {
+  return {
+    systems: Object.fromEntries(Object.entries(state.systems).map(([k, v]) => [k, { ...v }])),
+    region: state.region,
+    selected: state.selected,
+    isolated: state.isolated,
+    hidden: new Set(state.hidden),
+    ghosted: new Set(state.ghosted),
+    peekingHidden: state.peekingHidden,
+  };
+}
+
+function pushUndo() {
+  undoStack.push(snapshotState());
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+}
+
+function undo() {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  state.systems = prev.systems;
+  state.region = prev.region;
+  $('regionSelect').value = prev.region;
+  state.selected = prev.selected;
+  state.isolated = prev.isolated;
+  state.hidden = prev.hidden;
+  state.ghosted = prev.ghosted;
+  state.peekingHidden = prev.peekingHidden;
+  state.activeLandmark = null;
+  applyGeometry();
+  renderCatalog(false);
+  showToast('Modificare anulată');
 }
 
 // Start like an atlas plate: the whole skeleton, every other system off.
@@ -141,6 +198,7 @@ function buildSystemBar() {
 }
 
 function toggleSystem(key) {
+  pushUndo();
   const system = state.systems[key];
   system.on = !system.on;
   state.isolated = null;
@@ -156,6 +214,7 @@ function stepSystem(key, delta) {
   const system = state.systems[key];
   const next = Math.min(catalog.systems[key].levels, Math.max(1, system.level + delta));
   if (next === system.level) return;
+  pushUndo();
   system.level = next;
   system.on = true;
   state.isolated = null;
@@ -210,17 +269,71 @@ function buildRegions() {
     select.append(option);
   }
   select.addEventListener('change', () => setRegion(select.value));
+
+  const presetSel = $('presetSelect');
+  presetSel.replaceChildren(new Option('Vederi presetate…', ''));
+  const globalGroup = document.createElement('optgroup');
+  globalGroup.label = 'Corp întreg';
+  const regionalGroup = document.createElement('optgroup');
+  regionalGroup.label = 'Planșe pe regiuni';
+  for (const preset of atlasPresets) {
+    const opt = new Option(preset.label, preset.id);
+    (preset.region === 'all' ? globalGroup : regionalGroup).append(opt);
+  }
+  presetSel.append(globalGroup, regionalGroup);
+  presetSel.addEventListener('change', () => {
+    if (!presetSel.value) return;
+    applyPreset(presetSel.value);
+    presetSel.value = '';
+  });
+}
+
+function applyPreset(presetId) {
+  const preset = atlasPresets.find((p) => p.id === presetId);
+  if (!preset) return;
+  pushUndo();
+  state.isolated = null;
+  state.hidden.clear();
+  state.ghosted.clear();
+  state.peekingHidden = false;
+  state.region = preset.region;
+  $('regionSelect').value = preset.region;
+  for (const [key, meta] of Object.entries(catalog.systems)) {
+    const spec = preset.systems[key];
+    if (spec && meta.levels > 0) {
+      state.systems[key] = {
+        on: true,
+        level: spec === 'max' ? meta.levels : Math.min(meta.levels, Math.max(1, spec)),
+      };
+    } else {
+      state.systems[key] = { on: false, level: meta.levels };
+    }
+  }
+  if (preset.ghost) {
+    for (const s of catalog.structures) {
+      if (s.count <= 0) continue;
+      if (preset.ghostSide && s.side && s.side !== preset.ghostSide) continue;
+      if (preset.ghost.test(String(s.english || s.name || '').toLowerCase())) {
+        state.ghosted.add(s.id);
+      }
+    }
+  }
+  state.limit = PAGE_SIZE;
+  applyGeometry();
+  renderCatalog();
+  const dir = preset.direction ? new THREE.Vector3(...preset.direction).normalize() : VIEWS.front;
+  if (state.region === 'all') frameBody(dir);
+  else void viewer.frame(regionBox(state.region), { direction: dir, duration: 520 });
+  showToast('Planșă · ' + preset.label);
 }
 
 function regionBox(key) {
   if (key === 'all') return null;
-  // Frame what is actually drawn in the region; fall back to the region's own box.
   const box = new THREE.Box3();
   for (const entry of viewer.visible) if (entry.bounds) box.union(new THREE.Box3(new THREE.Vector3(...entry.bounds.min), new THREE.Vector3(...entry.bounds.max)));
   const { min, max } = catalog.regions[key].bounds;
   const area = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
   const framed = box.isEmpty() || box.clone().intersect(area).isEmpty() ? area : box.intersect(area);
-  // A margin around the region keeps its edges readable instead of touching the frame.
   return framed.expandByVector(framed.getSize(new THREE.Vector3()).multiplyScalar(.2));
 }
 
@@ -229,7 +342,6 @@ const VIEWS = {
   left: new THREE.Vector3(1, 0, 0), right: new THREE.Vector3(-1, 0, 0),
 };
 
-// Whole body, with headroom on short or narrow screens where the view buttons overlay the top.
 function frameBody(direction) {
   const { min, max } = catalog.bounds;
   const box = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
@@ -238,7 +350,6 @@ function frameBody(direction) {
   viewer.fit(box, direction);
 }
 
-// Frame what is actually shown, so a small system (e.g. urogenital alone) fills the view.
 function frameVisible() {
   if (state.region !== 'all' || !visible.size) return;
   const box = new THREE.Box3();
@@ -249,7 +360,6 @@ function frameVisible() {
   if (box.isEmpty()) return;
   const full = catalog.bounds;
   const size = box.getSize(new THREE.Vector3());
-  // Whole-body content keeps the usual body framing (with its headroom rules).
   if (size.y > (full.max[1] - full.min[1]) * .85) return frameBody(viewer.getDirection().clone());
   viewer.fit(box, viewer.getDirection().clone());
 }
@@ -262,6 +372,7 @@ function frameRegion() {
 }
 
 function setRegion(key, frame = true) {
+  pushUndo();
   state.region = key;
   state.isolated = null;
   state.limit = PAGE_SIZE;
@@ -271,6 +382,88 @@ function setRegion(key, frame = true) {
   if (frame) frameRegion();
 }
 
+function isHiddenEntry(entry) {
+  const ids = physicalIds(entry);
+  return ids.length > 0 && ids.every((id) => state.hidden.has(id));
+}
+
+function isGhostedEntry(entry) {
+  const ids = physicalIds(entry);
+  return ids.length > 0 && ids.every((id) => state.ghosted.has(id));
+}
+
+function toggleHideSelected() {
+  const entry = rowById.get(state.selected);
+  if (!entry) return;
+  const ids = physicalIds(entry);
+  if (!ids.length) return;
+  pushUndo();
+  const currentlyHidden = ids.every((id) => state.hidden.has(id));
+  if (currentlyHidden) {
+    for (const id of ids) state.hidden.delete(id);
+    showToast(structureName(entry) + ' · reafișat');
+  } else {
+    for (const id of ids) {
+      state.hidden.add(id);
+      state.ghosted.delete(id);
+    }
+    if (state.isolated === entry.id) state.isolated = null;
+    if (!state.peekingHidden) state.selected = null;
+    showToast(structureName(entry) + ' · ascuns');
+  }
+  applyGeometry();
+  renderCatalog(false);
+}
+
+function toggleGhostSelected() {
+  const entry = rowById.get(state.selected);
+  if (!entry) return;
+  const ids = physicalIds(entry);
+  if (!ids.length) return;
+  pushUndo();
+  const allGhosted = ids.every((id) => state.ghosted.has(id));
+  for (const id of ids) {
+    state.hidden.delete(id);
+    if (allGhosted) state.ghosted.delete(id);
+    else state.ghosted.add(id);
+  }
+  applyGeometry();
+  renderCatalog(false);
+  showToast(structureName(entry) + (allGhosted ? ' · opac' : ' · estompat'));
+}
+
+function showAllStructures() {
+  if (!state.hidden.size && !state.ghosted.size && state.isolated === null && !state.peekingHidden) return;
+  pushUndo();
+  state.isolated = null;
+  state.hidden.clear();
+  state.ghosted.clear();
+  state.peekingHidden = false;
+  applyGeometry();
+  renderCatalog(false);
+  showToast('Toate structurile ascunse și estompate au fost restabilite');
+}
+
+function togglePeekHidden() {
+  if (!state.hidden.size && !state.peekingHidden) return;
+  state.peekingHidden = !state.peekingHidden;
+  applyGeometry();
+  renderCatalog(false);
+  showToast(state.peekingHidden ? 'Structurile ascunse sunt afișate transparent' : 'Structurile ascunse sunt din nou mascate');
+}
+
+function updateVisibilityBar() {
+  const hasMods = state.hidden.size > 0 || state.ghosted.size > 0 || state.isolated !== null || state.peekingHidden;
+  $('visibilityBar').hidden = !hasMods && undoStack.length === 0;
+  $('undoButton').disabled = undoStack.length === 0;
+  $('peekHiddenButton').hidden = state.hidden.size === 0 && !state.peekingHidden;
+  $('peekHiddenButton').setAttribute('aria-pressed', String(state.peekingHidden));
+  $('peekHiddenLabel').textContent = state.hidden.size > 0
+    ? `Arată ascunsele (${labels.format(state.hidden.size)})`
+    : 'Arată ascunsele';
+  $('showAllButton').hidden = !hasMods;
+}
+
 function resultRow(entry) {
   const li = document.createElement('li');
   const button = document.createElement('button');
@@ -278,6 +471,8 @@ function resultRow(entry) {
   button.className = 'result-row';
   button.dataset.id = entry.id;
   button.dataset.visible = String(visible.has(entry.id));
+  if (isHiddenEntry(entry)) button.dataset.hidden = 'true';
+  else if (isGhostedEntry(entry)) button.dataset.ghosted = 'true';
   button.style.setProperty('--category', colorFor(entry));
   if (entry.id === state.selected) button.setAttribute('aria-current', 'true');
   const label = span(structureTitle(entry), 'row-name');
@@ -296,7 +491,7 @@ function renderCatalog(resetScroll = true) {
   const query = state.query.trim();
   const eligible = query
     ? sortedRows
-    : sortedRows.filter(isVisible);
+    : sortedRows.filter((e) => isVisible(e) || (state.peekingHidden && isHiddenEntry(e)));
   matches = catalogSearch(eligible, query, searchIndexes);
   if (query) prioritizeNames(query);
   const selected = matches.findIndex((entry) => entry.id === state.selected);
@@ -334,13 +529,18 @@ function appendResults() {
 }
 
 function applyGeometry() {
-  const rows = visibleStructures(catalog.structures, state.systems, state.region, state.isolated);
+  const rows = visibleStructures(catalog.structures, state.systems, state.region, state.isolated, state.hidden, state.peekingHidden);
   visible = new Set(rows.map((row) => row.id));
+  effectiveGhosted = new Set(state.ghosted);
+  if (state.peekingHidden) {
+    for (const id of state.hidden) effectiveGhosted.add(id);
+  }
   if (state.isolated === null && !isVisible(rowById.get(state.selected))) state.selected = null;
-  viewer.setVisible(rows);
+  viewer.setVisible(rows, effectiveGhosted);
   isolatedBounds = state.isolated === null ? null : viewer.boundsFor(state.isolated);
   if (state.section !== 'off') updateSection();
   updateSystemBar();
+  updateVisibilityBar();
   updateReadout();
   updateSelection();
   $('visibleCount').textContent = rows.length === 1
@@ -358,6 +558,7 @@ function isVisible(entry) {
 
 function select(id, fromCatalog = false) {
   const entry = rowById.get(id);
+  state.activeLandmark = null;
   if (!entry) {
     if (state.isolated === null) state.selected = null;
     updateSelection();
@@ -365,8 +566,11 @@ function select(id, fromCatalog = false) {
     return;
   }
   state.selected = id;
+  // Selecting explicitly from search/catalog un-hides a hidden structure so the user can study it.
+  if (fromCatalog && isHiddenEntry(entry)) {
+    for (const pid of physicalIds(entry)) state.hidden.delete(pid);
+  }
   if (state.isolated !== null && isVisible(entry)) {
-    // Keep the context of an isolated joint while examining one of its members.
     updateSelection();
     updateCatalogSelection();
   } else if (state.isolated !== null) {
@@ -381,19 +585,18 @@ function select(id, fromCatalog = false) {
     updateSelection();
     updateCatalogSelection();
   }
-  if (fromCatalog) viewer.focus(id);
+  if (fromCatalog) viewer.focus(id, { isolated: state.isolated !== null });
 }
 
-// Turn on the system of a hidden structure and raise its level just enough to show it.
 function reveal(entry) {
   const rows = entry.count === 0 ? entry.members.map((id) => rowById.get(id)).filter(Boolean) : [entry];
   for (const row of rows) {
+    state.hidden.delete(row.id);
     if (systemShows(row, state.systems)) continue;
     const keys = [row.system, ...(row.alsoIn || [])].filter((key) => state.systems[key]);
     const key = keys.find((candidate) => state.systems[candidate].on) || keys[0];
     if (!key) continue;
     const system = state.systems[key];
-    // A system that was off opens exactly at the structure's level, so nothing more superficial hides it.
     system.level = system.on ? Math.max(system.level, row.level) : row.level;
     system.on = true;
     announceLevel(key);
@@ -415,14 +618,38 @@ function describe(entry) {
   return descriptions.items?.[entry.descriptionId || entry.id] || descriptions.byEnglish?.[entry.english] || null;
 }
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+// Compute bone landmark attachment patch by finding same-side muscles/ligaments mentioning that landmark.
+function landmarkPatchForBone(boneEntry, landmarkPhrase) {
+  const normPhrase = normalize(landmarkPhrase).replace(/\b(al|a|ai|ale|si|cu|de|pe|la)\b/g, ' ').trim();
+  const tokens = normPhrase.split(/\s+/).filter((w) => w.length >= 4);
+  if (!tokens.length) return null;
+  const origChunks = [], insChunks = [];
+  for (const m of catalog.structures) {
+    if (m.category !== 'muscle' || m.count <= 0) continue;
+    if (boneEntry.side && m.side && m.side !== boneEntry.side) continue;
+    const mInfo = describe(m);
+    if (!mInfo?.details) continue;
+    const oText = normalize(mInfo.details.origine || '');
+    const iText = normalize(mInfo.details.insertie || '');
+    const hitO = tokens.every((t) => oText.includes(t.slice(0, Math.max(4, t.length - 2))));
+    const hitI = tokens.every((t) => iText.includes(t.slice(0, Math.max(4, t.length - 2))));
+    if (!hitO && !hitI) continue;
+    const att = computeMuscleAttachments(positionsArray, [boneEntry, m], m, mInfo);
+    if (hitO && att?.origin?.length) origChunks.push(att.origin);
+    if (hitI && att?.insertion?.length) insChunks.push(att.insertion);
+  }
+  if (!origChunks.length && !insChunks.length) return null;
+  const concat = (arrs) => {
+    const total = arrs.reduce((s, a) => s + a.length, 0);
+    const out = new Float32Array(total);
+    let off = 0;
+    for (const a of arrs) { out.set(a, off); off += a.length; }
+    return out;
+  };
+  return { origin: concat(origChunks), insertion: concat(insChunks) };
 }
 
-function renderInfo(entry) {
+function renderInfo(entry, branches = [], attachments = null) {
   const panel = $('infoPanel');
   panel.hidden = !entry;
   if (!entry) return;
@@ -444,17 +671,135 @@ function renderInfo(entry) {
   const latin = entry.latin && entry.latin !== structureName(entry) ? entry.latin : entry.english;
   if (latin) head.append(element('p', 'info-latin', latin));
   panel.replaceChildren(head);
+
+  // Contextual anatomical study actions (Etapa 2)
+  const tools = element('div', 'info-tools');
+  const focusBtn = element('button', 'info-chip');
+  focusBtn.type = 'button';
+  focusBtn.append(icon('fit'), span('Încadrează'));
+  focusBtn.addEventListener('click', () => viewer.focus(entry.id, { isolated: state.isolated !== null }));
+  tools.append(focusBtn);
+
+  if (entry.category === 'muscle' && attachments) {
+    const attBtn = element('button', 'info-chip');
+    attBtn.type = 'button';
+    attBtn.setAttribute('aria-pressed', String(state.showAttachments));
+    attBtn.append(
+      span('', 'att-swatch att-orig'),
+      span('', 'att-swatch att-ins'),
+      span('Origine / inserție pe os'),
+    );
+    attBtn.addEventListener('click', () => {
+      state.showAttachments = !state.showAttachments;
+      if (state.showAttachments && !state.systems.skeletal.on && state.isolated === null) {
+        state.systems.skeletal.on = true;
+        applyGeometry();
+      } else {
+        updateSelection();
+      }
+    });
+    tools.append(attBtn);
+  }
+
+  if (branches.length > 0) {
+    const hiddenBranches = branches.filter((id) => !visible.has(id));
+    const brBtn = element('button', 'info-chip');
+    brBtn.type = 'button';
+    brBtn.setAttribute('aria-pressed', String(hiddenBranches.length === 0));
+    brBtn.append(span(`Ramuri (${branches.length})`));
+    brBtn.title = hiddenBranches.length ? 'Afișează și evidențiază toate ramurile în scena 3D' : 'Ramurile sunt evidențiate în scena 3D';
+    brBtn.addEventListener('click', () => {
+      if (hiddenBranches.length) {
+        pushUndo();
+        for (const id of hiddenBranches) {
+          const bRow = rowById.get(id);
+          if (bRow) reveal(bRow);
+        }
+        applyGeometry();
+        renderCatalog(false);
+      }
+      showToast(`${branches.length} ramuri evidențiate pentru ${structureName(entry)}`);
+    });
+    tools.append(brBtn);
+  }
+  panel.append(tools);
+
   if (!info) {
     panel.append(element('p', 'info-empty', 'Fișa acestei structuri nu este încă redactată. Caută-o în indexul atlasului Netter după denumirea latină.'));
     return;
   }
   if (info.text) panel.append(element('p', 'info-text', info.text));
+
+  const LINKABLE_CATS = {
+    inervatie: ['nerve', 'brain'],
+    vascularizatie: ['vessel'],
+    ramuri: ['vessel', 'nerve'],
+    articulatii: ['bone', 'joint', 'ligament'],
+    origine: ['bone', 'cartilage'],
+    insertie: ['bone', 'cartilage', 'ligament'],
+  };
+
   const rows = Object.entries(info.details || {}).filter(([, value]) => value);
   if (rows.length) {
     const list = element('dl', 'info-details');
     for (const [key, value] of rows) {
+      const textVal = Array.isArray(value) ? value.join(', ') : String(value);
       list.append(element('dt', '', DETAIL_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1)));
-      list.append(element('dd', '', Array.isArray(value) ? value.join(', ') : String(value)));
+      const dd = element('dd', '');
+
+      if (key === 'repere' && entry.category === 'bone') {
+        const items = textVal.split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+        const wrap = element('div', 'detail-links');
+        for (const item of items) {
+          const direct = matchTerms?.(item, entry.side, ['bone', 'cartilage', 'joint'])
+            .find((s) => s.id !== entry.id);
+          const patch = !direct ? landmarkPatchForBone(entry, item) : null;
+          if (direct || patch) {
+            const chip = element('button', 'landmark-chip is-interactive', item);
+            chip.type = 'button';
+            if (state.activeLandmark === item) chip.classList.add('is-active');
+            chip.title = direct ? 'Selectează structura în atlas' : 'Evidențiază zona de inserție musculară pe os';
+            chip.addEventListener('click', () => {
+              if (direct) {
+                select(direct.id, true);
+              } else if (patch) {
+                state.activeLandmark = state.activeLandmark === item ? null : item;
+                viewer.setAttachments(state.activeLandmark ? patch : null);
+                for (const b of wrap.querySelectorAll('.landmark-chip')) {
+                  b.classList.toggle('is-active', b === chip && state.activeLandmark !== null);
+                }
+                if (state.activeLandmark) showToast(item + ' · zonă de inserție evidențiată pe os');
+              }
+            });
+            wrap.append(chip);
+          } else {
+            wrap.append(element('span', 'landmark-tag', item));
+          }
+        }
+        dd.append(wrap);
+      } else {
+        dd.append(document.createTextNode(textVal));
+        const allowed = LINKABLE_CATS[key];
+        if (allowed && matchTerms) {
+          let linked = matchTerms(textVal, entry.side, allowed).filter((s) => s.id !== entry.id);
+          if (key === 'ramuri' && branches.length) {
+            const branchRows = branches.map((id) => rowById.get(id)).filter(Boolean);
+            for (const br of branchRows) if (!linked.some((l) => l.id === br.id)) linked.push(br);
+            linked = linked.slice(0, 10);
+          }
+          if (linked.length) {
+            const linksWrap = element('div', 'detail-links');
+            for (const target of linked) {
+              const btn = element('button', 'detail-link', '→ ' + structureTitle(target));
+              btn.type = 'button';
+              btn.addEventListener('click', () => select(target.id, true));
+              linksWrap.append(btn);
+            }
+            dd.append(linksWrap);
+          }
+        }
+      }
+      list.append(dd);
     }
     panel.append(list);
   }
@@ -483,7 +828,13 @@ function updateReadout() {
 
 function updateSelection() {
   const entry = rowById.get(state.selected);
-  renderInfo(entry);
+  const info = entry ? describe(entry) : null;
+  const branches = entry ? findBranches(positionsArray, catalog.structures, entry, info) : [];
+  const attachments = entry?.category === 'muscle'
+    ? computeMuscleAttachments(positionsArray, catalog.structures, entry, info)
+    : null;
+
+  renderInfo(entry, branches, attachments);
   $('selectionBar').hidden = !entry;
   $('gestureHint').hidden = Boolean(entry);
   if (entry) {
@@ -493,8 +844,15 @@ function updateSelection() {
     $('selectionDot').style.setProperty('--category', colorFor(entry));
     $('isolateButton').textContent = state.isolated === null ? 'Izolează' : 'Ansamblu';
     $('isolateButton').title = state.isolated === null ? 'Izolează structura selectată' : 'Reafișează ansamblul';
+    const hiddenNow = isHiddenEntry(entry);
+    $('hideButtonLabel').textContent = hiddenNow ? 'Reafișează' : 'Ascunde';
+    $('hideButton').querySelector('use').setAttribute('href', hiddenNow ? '#icon-eye' : '#icon-eye-off');
+    $('ghostButton').setAttribute('aria-pressed', String(isGhostedEntry(entry)));
   }
-  viewer.setSelection(state.selected, state.isolated !== null);
+  viewer.setSelection(state.selected, state.isolated !== null, branches);
+  if (!state.activeLandmark) {
+    viewer.setAttachments(entry?.category === 'muscle' && state.showAttachments ? attachments : null);
+  }
 }
 
 function updateSection() {
@@ -547,11 +905,16 @@ function setPan(enabled) {
 }
 
 function resetAtlas() {
+  undoStack.length = 0;
   state.systems = initialSystems();
   state.region = 'all';
   $('regionSelect').value = 'all';
   state.selected = null;
   state.isolated = null;
+  state.hidden.clear();
+  state.ghosted.clear();
+  state.peekingHidden = false;
+  state.activeLandmark = null;
   state.section = 'off';
   state.slice = false;
   state.sign = 1;
@@ -611,7 +974,8 @@ function updateOrientation(camera) {
 
 function addControls() {
   const live = [
-    'resetButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton', 'structureSearch', 'regionSelect',
+    'resetButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton',
+    'structureSearch', 'regionSelect', 'presetSelect', 'regionPresetButton',
   ];
   for (const id of live) $(id).disabled = false;
   for (const button of viewButtons) {
@@ -633,7 +997,6 @@ function addControls() {
     state.sign *= -1;
     updateSection();
     const direction = viewer.getDirection().getComponent(sectionModes[state.section].axis);
-    // Keep a perpendicular section view facing its newly opened side.
     if (!state.slice && Math.abs(direction) > .999) viewer.align();
   });
   $('alignButton').addEventListener('click', () => {
@@ -651,22 +1014,34 @@ function addControls() {
   $('zoomOutButton').addEventListener('click', () => viewer.zoom(1 / 1.28));
   $('fitButton').addEventListener('click', () => {
     if (state.slice) viewer.slice.fit();
-    else if (state.selected) viewer.focus(state.selected);
+    else if (state.selected) viewer.focus(state.selected, { isolated: state.isolated !== null });
     else frameRegion();
   });
+  $('hideButton').addEventListener('click', toggleHideSelected);
+  $('ghostButton').addEventListener('click', toggleGhostSelected);
+  $('undoButton').addEventListener('click', undo);
+  $('peekHiddenButton').addEventListener('click', togglePeekHidden);
+  $('showAllButton').addEventListener('click', showAllStructures);
+  $('regionPresetButton').addEventListener('click', () => {
+    const targetPreset = regionDefaultPreset[state.region] || 'skeleton';
+    applyPreset(targetPreset);
+  });
   $('isolateButton').addEventListener('click', () => {
+    pushUndo();
     const restore = state.isolated !== null;
     state.isolated = restore ? null : state.selected;
     state.limit = PAGE_SIZE;
     applyGeometry();
     renderCatalog();
     if (restore) frameRegion();
-    else viewer.focus(state.isolated);
+    else viewer.focus(state.isolated, { isolated: true });
   });
   $('clearButton').addEventListener('click', () => {
     const restore = state.isolated !== null;
+    if (restore) pushUndo();
     state.isolated = null;
     state.selected = null;
+    state.activeLandmark = null;
     applyGeometry();
     if (restore) { renderCatalog(); frameRegion(); }
     else updateCatalogSelection();
@@ -686,6 +1061,18 @@ function addControls() {
     state.limit += PAGE_SIZE;
     appendResults();
     $('resultList').children[previousCount]?.firstElementChild?.focus();
+  });
+  window.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+      if (undoStack.length > 0) {
+        event.preventDefault();
+        undo();
+      }
+    } else if (event.key === 'Escape' && state.selected && !$('helpDialog').open) {
+      $('clearButton').click();
+    }
   });
 }
 
@@ -728,12 +1115,13 @@ async function start() {
     rowById = new Map(unsorted.map((entry) => [entry.id, entry]));
     searchIndexes = new Map(unsorted.map((entry) => [entry.id, searchIndex(entry)]));
     sortedRows = [...unsorted].sort((a, b) => romSort.compare(structureTitle(a), structureTitle(b)));
-    const positions = new Float32Array(data);
-    const normals = normalData?.byteLength === positions.length ? new Int8Array(normalData) : null;
-    viewer = new Viewer($('scene'), catalog, positions, normals, (id) => select(id), updateOrientation, (available) => {
+    positionsArray = new Float32Array(data);
+    const normals = normalData?.byteLength === positionsArray.length ? new Int8Array(normalData) : null;
+    viewer = new Viewer($('scene'), catalog, positionsArray, normals, (id) => select(id), updateOrientation, (available) => {
       showNotice(available ? '' : 'Safari a întrerupt randarea 3D.', !available);
     });
     prepareRegions(catalog);
+    matchTerms = buildTermLinker(unsorted);
     $('orientation').hidden = false;
     buildSystemBar();
     buildRegions();
@@ -766,7 +1154,7 @@ for (const button of document.querySelectorAll('[data-body]')) {
 }
 if (BODY === 'f') {
   document.title = 'Atlas anatomic 3D · corp feminin';
-  $('modelSource').textContent = 'Corpul feminin folosește Human Reference Atlas și segmentări din Visible Human Female.';
+  $('modelSource').textContent = 'Corpul feminin folosește Human Reference Atlas, segmentări din Visible Human Female, oase BoneHub, structuri adaptate din Z-Anatomy și organe pelvine modelate procedural.';
   for (const link of document.querySelectorAll('[data-model-credits]')) {
     link.href = './assets/female/CREDITE-HRA.txt';
   }

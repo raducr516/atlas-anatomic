@@ -4,8 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0d10">
-  <meta name="description" content="Atlas anatomic 3D gratuit, în limba română: corp masculin și feminin, descrieri pentru fiecare structură și trimiteri la planșele Netter.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Atlas 3D">
+  <meta name="description" content="Atlas anatomic 3D gratuit, în limba română: corp masculin și feminin, modele histologice, descrieri pentru fiecare structură și trimiteri la planșele Netter.">
   <title>Atlas anatomic 3D</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./atlas.mjs"></script>
 </head>
@@ -38,6 +43,12 @@
     <symbol id="sys-urogenital" viewBox="0 0 24 24"><path d="M6 3.5c-2.2 0-3.3 2-3.3 4s1.1 4 3.3 4c1 0 1.6-.8 1-1.7-.5-.8-.5-1.8 0-2.6.6-.9 0-3.7-1-3.7Z M18 3.5c2.2 0 3.3 2 3.3 4s-1.1 4-3.3 4c-1 0-1.6-.8-1-1.7.5-.8.5-1.8 0-2.6-.6-.9 0-3.7 1-3.7Z M7.2 8.8c1.6 1.4 2.8 4.5 3 7.7 M16.8 8.8c-1.6 1.4-2.8 4.5-3 7.7 M8.5 16.5h7c0 2.6-1.5 4.5-3.5 4.5s-3.5-1.9-3.5-4.5Z"/></symbol>
     <symbol id="sys-integumentary" viewBox="0 0 24 24"><path d="M3 8c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0 M3 13.5h18 M3 19h18 M10 7.2 8.2 2.5 M10 7.2v6.8 M15.5 16.2v.01"/></symbol>
     <symbol id="icon-region" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M8 9h8l-1 6h-2l-.5 6.5h-1L11 15H9L8 9Z M5 3h-1.5v3 M19 3h1.5v3 M5 21h-1.5v-3 M19 21h1.5v-3"/></symbol>
+    <symbol id="icon-micro" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="2.2"/><circle cx="15" cy="14.5" r="1.6"/><path d="M13.5 8.5h.01 M8.5 15h.01"/></symbol>
+    <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="icon-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16 M9.9 5.8A9.6 9.6 0 0 1 12 5.5C18 5.5 21.5 12 21.5 12a16 16 0 0 1-2.6 3.4 M6.3 7.4A15.8 15.8 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.2-1"/></symbol>
+    <symbol id="icon-ghost" viewBox="0 0 24 24"><path d="M12 4a7 7 0 0 0-7 7v8l2.3-1.8L9.7 19 12 17.2 14.3 19l2.4-1.8L19 19v-8a7 7 0 0 0-7-7Z" stroke-dasharray="3 2.2"/><circle cx="9.5" cy="11" r="1"/><circle cx="14.5" cy="11" r="1"/></symbol>
+    <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="icon-preset" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 9.5h8 M8 13.5h5"/></symbol>
   </svg>
   <header class="masthead">
     <div class="brand">
@@ -49,6 +60,7 @@
       <button type="button" data-body="f" aria-pressed="false">Femeie</button>
     </div>
     <nav class="head-actions" aria-label="Atlas">
+      <a class="quiet action-detailed" href="./detailed/"><svg class="icon" aria-hidden="true"><use href="#icon-micro"/></svg><span>Histologie 3D</span></a>
       <button class="quiet action-help" id="helpButton" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-help"/></svg><span>Ajutor</span></button>
       <button class="quiet reset-button" id="resetButton" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg><span>Resetează atlasul</span></button>
     </nav>
@@ -83,14 +95,23 @@
             <button type="button" id="zoomOutButton" title="Micșorează" aria-label="Micșorează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
             <button type="button" id="fitButton" title="Încadrează" aria-label="Încadrează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-fit"/></svg></button>
           </div>
+          <div id="visibilityBar" class="visibility-bar" role="toolbar" aria-label="Vizibilitate și istoric" hidden>
+            <button type="button" class="vis-btn" id="undoButton" title="Anulează ultima modificare (Ctrl+Z)" disabled><svg class="icon" aria-hidden="true"><use href="#icon-undo"/></svg><span>Undo</span></button>
+            <button type="button" class="vis-btn" id="peekHiddenButton" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg><span id="peekHiddenLabel">Arată ascunsele</span></button>
+            <button type="button" class="vis-btn" id="showAllButton" hidden><span>Arată tot</span></button>
+          </div>
           <div id="selectionBar" class="selection-bar" hidden>
             <span id="selectionDot" class="category-dot"></span>
             <div class="selection-text">
               <strong id="selectionName"></strong>
               <span id="selectionDetail"></span>
             </div>
-            <button type="button" class="selection-isolate" id="isolateButton">Izolează</button>
-            <button type="button" class="icon-only" id="clearButton" title="Șterge selecția" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+            <div class="selection-actions">
+              <button type="button" class="selection-btn" id="hideButton" title="Ascunde structura selectată"><svg class="icon" aria-hidden="true"><use href="#icon-eye-off"/></svg><span id="hideButtonLabel">Ascunde</span></button>
+              <button type="button" class="selection-btn" id="ghostButton" aria-pressed="false" title="Estompează structura (transparent / fantomă)"><svg class="icon" aria-hidden="true"><use href="#icon-ghost"/></svg><span>Estompează</span></button>
+              <button type="button" class="selection-isolate" id="isolateButton">Izolează</button>
+              <button type="button" class="icon-only" id="clearButton" title="Șterge selecția" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+            </div>
           </div>
           <p id="gestureHint" class="gesture-hint" hidden><span>Un deget: rotește</span><span>Două degete: mărește sau deplasează</span></p>
         </div>
@@ -102,9 +123,15 @@
       </section>
 
       <div class="region-picker">
-        <label for="regionSelect"><svg class="icon" aria-hidden="true"><use href="#icon-region"/></svg><span>Regiune</span></label>
+        <div class="region-row">
+          <label for="regionSelect"><svg class="icon" aria-hidden="true"><use href="#icon-region"/></svg><span>Regiune</span></label>
+          <button type="button" class="region-preset-btn" id="regionPresetButton" title="Încarcă planșa presetată (sisteme, straturi și unghi) pentru regiunea curentă" disabled><svg class="icon" aria-hidden="true"><use href="#icon-preset"/></svg><span>Planșă</span></button>
+        </div>
         <select id="regionSelect" disabled>
           <option value="all">Corp întreg</option>
+        </select>
+        <select id="presetSelect" aria-label="Vederi de atlas presetate" disabled>
+          <option value="">Vederi presetate…</option>
         </select>
       </div>
 
@@ -165,9 +192,9 @@
     </div>
     <dl>
       <dt>Rotește și deplasează</dt><dd>Trage cu un deget pentru a roti. Mișcă două degete împreună pentru a deplasa modelul și apropie-le sau depărtează-le pentru a schimba mărirea. Butonul Deplasare activează mutarea cu un deget.</dd>
-      <dt>Selectează și izolează</dt><dd>Atinge modelul sau caută în catalog. Folosește Izolează pentru a vedea separat structura selectată și Încadrează pentru a o aduce în prim-plan.</dd>
-      <dt>Sisteme și straturi</dt><dd>Bara de sisteme pornește sau oprește fiecare sistem: osos, țesut conjunctiv, muscular, arterial, venos și celelalte. La un sistem pornit, − și + schimbă nivelul afișat. La mușchi, stratul 1 este cel mai profund și + adaugă straturile spre suprafață. La vase, nivelurile pornesc de la trunchiurile principale și adaugă ramuri tot mai fine.</dd>
-      <dt>Regiune și corp</dt><dd>Alege o regiune (de exemplu Torace sau Membru superior drept) pentru a vedea doar structurile ei, încadrate pe ecran. Corp întreg revine la tot modelul. Comutatorul Bărbat / Femeie schimbă modelul.</dd>
+      <dt>Selectează, ascunde și estompează</dt><dd>Atinge modelul sau caută în catalog. Folosește Ascunde pentru a îndepărta un strat superficial, Estompează pentru a-l face transparent (poți selecta direct structurile profunde prin el), Izolează pentru studiu individual, Arată ascunsele pentru revizuire și Undo pentru revenire.</dd>
+      <dt>Origini, inserții și ramuri</dt><dd>La selectarea unui mușchi poți evidenția pe os zonele de origine (roșu) și inserție (albastru), iar nervii și vasele din fișă sunt legături directe. La selectarea unui vas sau nerv poți evidenția ramurile sale, iar pe oase reperele anatomice.</dd>
+      <dt>Sisteme, regiuni și planșe presetate</dt><dd>Bara de sisteme pornește sau oprește fiecare sistem, iar − și + schimbă stratul. Alege o regiune sau o vedere din Vederi presetate pentru a deschide direct sistemele, straturile și unghiul camerei potrivite. Pentru structura microscopică a țesuturilor, deschide Histologie 3D din antet.</dd>
       <dt>Căutare</dt><dd>Caută după numele românesc, latin sau englez. Dacă structura găsită este ascunsă, atlasul pornește sistemul ei și urcă nivelul cât e nevoie ca să o arate.</dd>
       <dt>Secțiuni</dt><dd>Alege planul (Axial, Sagital, Coronal) și deplasează-l prin model cu glisorul. Folosește ținta pentru vederea perpendiculară și săgețile pentru a inversa partea păstrată. Linia deschisă la culoare urmărește intersecția modelului cu planul. În Felie 2D, contururile închise sunt umplute în culoarea structurii.</dd>
     </dl>

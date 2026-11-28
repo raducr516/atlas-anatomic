@@ -28,7 +28,7 @@ const KIND_PARAMS = {
   [KIND.serosa]:  [.22, .95, .45, .55],
   [KIND.rugae]:   [.34, .80, .45, .32],
   [KIND.detrusor]: [.40, .66, .42, .6],
-  [KIND.ovary]:   [.50, .50, .50, 1.0],
+  [KIND.ovary]:   [.42, .58, .58, .85],
   [KIND.erectile]: [.30, .85, .40, .85],
   [KIND.gland]:   [.38, .70, .50, 1.0],
 };
@@ -50,7 +50,7 @@ const ORGAN_RULES = [
   [/^vagina$|vaginal wall|fornix/, '#d98a92', KIND.organ],
   [/fimbri|abdominal ostium/, '#e8868d', KIND.organ],
   [/uterine tube|fallopian|ampulla of|isthmus of uterine|infundibulum/, '#e59d97', KIND.serosa],
-  [/ovary/, '#ecdccb', KIND.ovary],
+  [/ovary/, '#f4e6d4', KIND.ovary],
   [/uterus|cervix|uteri/, '#df958f', KIND.serosa],
   [/umbilical ligament|urachus/, '#e8d8cf', KIND.fibrous],
   [/trigone|ureteral orifice/, '#e2a596', KIND.organ],

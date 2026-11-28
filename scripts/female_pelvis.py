@@ -43,7 +43,8 @@ REPLACED = {
     'VH_F_ureteral_orifice_R', 'VH_F_ureteral_orifice_L',
     'VH_F_right_ureter', 'VH_F_left_ureter',
     # peritoneum shaped on the HRA uterus and bladder: no longer fits the rebuilt organs
-    'VH_F_uterovesical_pouch',
+    'VH_F_uterovesical_pouch', 'VH_F_broad_ligament',
+    'VH_F_mesosalpinx_R', 'VH_F_mesosalpinx_L', 'VH_F_mesovarium_R', 'VH_F_mesovarium_L',
 }
 # HRA meshes read as landmarks (raw node name -> (V, F) in metres).
 LANDMARK_NODES = REPLACED | {
@@ -196,13 +197,28 @@ def centreline(V, axis, count=40, trim=.04):
     return np.array(out)
 
 
-def _cut(V, F, value, threshold):
+def _vertex_normals(V, F):
+    tri = V[F]
+    area_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    vn = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(vn, F[:, k], area_n)
+    return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-20)
+
+
+def _part_normals(P, Fp, n_surf, surf_N):
+    vn = _vertex_normals(P, Fp)
+    vn[:n_surf] = surf_N
+    return vn
+
+
+def _cut(V, F, value, threshold, N=None):
     """Split the triangles crossed by the level set value == threshold (per-vertex scalar)."""
     d = value - threshold
     side = d >= 0
     mixed = side[F].any(1) & ~side[F].all(1)
     keep = F[~mixed]
-    newV, newval, cache = [], [], {}
+    newV, newN, newval, cache = [], [], [], {}
 
     def point(a, b):
         key = (min(a, b), max(a, b))
@@ -210,6 +226,9 @@ def _cut(V, F, value, threshold):
             t = d[a] / (d[a] - d[b])
             cache[key] = len(V) + len(newV)
             newV.append(V[a] + t * (V[b] - V[a]))
+            if N is not None:
+                nn = N[a] + t * (N[b] - N[a])
+                newN.append(nn / max(np.linalg.norm(nn), 1e-20))
             newval.append(threshold)
         return cache[key]
     out = []
@@ -221,16 +240,21 @@ def _cut(V, F, value, threshold):
         out += [(a, p, q), (p, b, c), (p, c, q)]
     if newV:
         V = np.concatenate([V, np.array(newV)])
+        if N is not None:
+            N = np.concatenate([N, np.array(newN)])
         value = np.concatenate([value, np.array(newval)])
-    return V, np.concatenate([keep, np.array(out, dtype=F.dtype).reshape(-1, 3)]), value
+    F_out = np.concatenate([keep, np.array(out, dtype=F.dtype).reshape(-1, 3)])
+    return (V, F_out, value, N) if N is not None else (V, F_out, value)
 
 
 def split_closed(V, F, cuts, label, count):
     """Cut a closed surface along level sets (cuts: [(function of points, threshold)]) and return the
-    `count` bands given by label(face centres), each closed with flat caps over the cut loops."""
+    `count` bands given by label(face centres), each closed with flat caps over the cut loops,
+    preserving continuous pre-cut outer normals across the boundaries."""
     from female_vulva import boundary_loops
+    N = _vertex_normals(V, F)
     for function, threshold in cuts:
-        V, F, _ = _cut(V, F, function(V), threshold)
+        V, F, _, N = _cut(V, F, function(V), threshold, N)
     bands = label(V[F].mean(1))
     parts = []
     for k in range(count):
@@ -241,7 +265,8 @@ def split_closed(V, F, cuts, label, count):
         used = np.unique(sub)
         remap = np.full(len(V), -1)
         remap[used] = np.arange(len(used))
-        P, sub = V[used], remap[sub]
+        P, surf_N, sub = V[used], N[used], remap[sub]
+        n_surf = len(P)
         faces = [sub]
         extra = []
         for loop in boundary_loops(sub):
@@ -253,17 +278,19 @@ def split_closed(V, F, cuts, label, count):
             centre = base + len(loop)
             faces.append(np.stack([np.full(len(loop), centre), np.roll(ring, -1), ring], -1))
         P = np.concatenate([P, np.array(extra).reshape(-1, 3)])
-        parts.append(outward(P, np.concatenate(faces)))
+        P, Fp = outward(P, np.concatenate(faces))
+        parts.append((P, Fp, _part_normals(P, Fp, n_surf, surf_N)))
     return parts
 
 
 def split_shell(V, F, cuts, label, count):
     """Like split_closed, for a hollow organ (outer + inner surface): each cut through the wall is
-    closed by an annular strip between its outer and inner loops."""
+    closed by an annular strip between its outer and inner loops, preserving pre-cut surface normals."""
     import igl
     from female_vulva import boundary_loops, zipper
+    N = _vertex_normals(V, F)
     for function, threshold in cuts:
-        V, F, _ = _cut(V, F, function(V), threshold)
+        V, F, _, N = _cut(V, F, function(V), threshold, N)
     bands = label(V[F].mean(1))
     parts = []
     for k in range(count):
@@ -274,7 +301,8 @@ def split_shell(V, F, cuts, label, count):
         used = np.unique(sub)
         remap = np.full(len(V), -1)
         remap[used] = np.arange(len(used))
-        P, sub = V[used], remap[sub]
+        P, surf_N, sub = V[used], N[used], remap[sub]
+        n_surf = len(P)
         loops = boundary_loops(sub)
         faces, extra, relink = [sub], [], []
         centres = np.array([P[l].mean(0) for l in loops])
@@ -289,8 +317,6 @@ def split_shell(V, F, cuts, label, count):
                 A, B = loops[i], loops[j][::-1]
                 b0 = np.argmin(np.linalg.norm(P[B] - P[A[0]], axis=1))
                 B = np.roll(B, -b0)
-                # the strip gets its own copies of the loop vertices (no shading seam along the cut);
-                # it is oriented with the shared ones, then relinked to the copies
                 base = len(P) + len(extra)
                 extra.extend(P[A])
                 extra.extend(P[B])
@@ -310,9 +336,10 @@ def split_shell(V, F, cuts, label, count):
         Fp = np.concatenate(faces).astype('i8')
         Fp, _ = igl.bfs_orient(Fp)
         Fp = np.asarray(Fp, 'i8').copy()
-        for start, count, copy in relink:
-            Fp[start:start + count] = np.vectorize(copy.get)(Fp[start:start + count])
-        parts.append(outward(P, np.asarray(Fp, 'i8')))
+        for start, count_s, copy in relink:
+            Fp[start:start + count_s] = np.vectorize(copy.get)(Fp[start:start + count_s])
+        P, Fp = outward(P, np.asarray(Fp, 'i8'))
+        parts.append((P, Fp, _part_normals(P, Fp, n_surf, surf_N)))
     return parts
 
 
@@ -445,9 +472,10 @@ class Pelvis:
         return igl.signed_distance(np.ascontiguousarray(P, 'f8'), *self.bone_mesh,
                                    sign_type=igl.SIGNED_DISTANCE_TYPE_FAST_WINDING_NUMBER)[0]
 
-    def add(self, english, category, V, F, side=None, depth=3, organ=None):
+    def add(self, english, category, V, F, N=None, *, side=None, depth=3, organ=None):
         self.parts.append(dict(english=english, category=category, side=side, points=np.asarray(V, 'f8'),
-                               faces=np.asarray(F, 'i4'), depth=depth, organ=organ))
+                               faces=np.asarray(F, 'i4'), normals=None if N is None else np.asarray(N, 'f8'),
+                               depth=depth, organ=organ))
 
     def P(self, y, z, x=None):
         """World point (m) from midsagittal coordinates in cm."""
@@ -548,10 +576,11 @@ class Pelvis:
         f = (e - 1) * np.minimum(a, bb)
         # the vault wraps the vaginal part of the cervix up to its attachment
         cf, cs, attach, _ = portio if portio is not None else self._portio(P)
-        # the wall thins into a collar that blends onto the cervix at its attachment
-        rise = np.clip((cs - attach + .45 * CM) / (.6 * CM), 0, 1)
-        vault = smax(cf - (.1 + .32 * (1 - rise) ** 1.6) * CM, cs - attach - .15 * CM, .2 * CM)
-        return smin(f, vault, .8 * CM)
+        # the wall tapers flush into the cervical contour over a 9 mm collar so no outer step appears
+        rise = np.clip((cs - attach + .55 * CM) / (.90 * CM), 0, 1)
+        collar = (-.025 + .36 * (1 - rise) ** 1.8) * CM
+        vault = smax(cf - collar, cs - attach - .38 * CM, .32 * CM)
+        return smin(f, vault, .85 * CM)
 
     def vagina_lumen(self, P, portio=None):
         s, _, b, over = self.vagina.local(P)
@@ -634,6 +663,7 @@ class Pelvis:
         return c + np.array([sign * .1, .1, 0]) * CM, L, W, T
 
     def build_adnexa(self):
+        broad_wings = []
         for side, sign in SIDES:
             c, L, W, T = self.ovary_frame(side, sign)
             X = np.array([sign, 0., 0])
@@ -769,39 +799,75 @@ class Pelvis:
                            ends=(.2, .6)),
                      side=side, organ='Ligaments of uterus and ovaries')
 
+            # Peritoneal folds fitted directly to the modelled uterus, tube and ovary (replacing coarse HRA sheets).
+            tube_curve = spline([p1, p2, amp[0], amp[1], amp[2]], 18)
+            meso_low = spline([u0 + Z * .15 * CM, (u0 + lower_pole) / 2 + Y * .2 * CM,
+                               c + W * .75 * CM - L * .6 * CM, c + W * .75 * CM + L * .75 * CM,
+                               c + W * .45 * CM + L * 1.45 * CM], 18)
+            vs = np.linspace(0, 1, 10)
+            ms_grid = smooth_grid(tube_curve[:, None] * (1 - vs[None, :, None]) + meso_low[:, None] * vs[None, :, None], .8)
+            ms_th = (.11 - .04 * vs)[None, :] * CM * np.ones((len(tube_curve), 1))
+            self.add('Mesosalpinx', 'organ', *sheet(ms_grid, ms_th, Z), side=side,
+                     organ='Ligaments of uterus and ovaries')
+
+            ov_ant = np.array([c + L * u * 1.25 * CM + W * .72 * CM for u in np.linspace(-.85, .85, 12)])
+            ov_base = ov_ant + W * .45 * CM + Z * .18 * CM
+            mv_v = np.linspace(0, 1, 7)
+            mv_grid = smooth_grid(ov_ant[:, None] * (1 - mv_v[None, :, None]) + ov_base[:, None] * mv_v[None, :, None], .6)
+            mv_th = .12 * CM * np.ones(mv_grid.shape[:2])
+            self.add('Mesovarium', 'organ', *sheet(mv_grid, mv_th, T), side=side,
+                     organ='Ligaments of uterus and ovaries')
+
+            s_lat = np.linspace(1.6 * CM, self.uterus.length - 1.2 * CM, 14)
+            u_med = self.uterus.at(s_lat) + X * (1.15 + .85 * smoothstep(2.0 * CM, 5.5 * CM, s_lat))[:, None] * CM
+            u_wall = np.array([np.array([self.xu + sign * (5.2 + 1.1 * u) * CM,
+                                         (1.6 + 3.8 * u) * CM,
+                                         (-8.4 + 2.8 * u) * CM]) for u in np.linspace(0, 1, 14)])
+            bw_v = np.linspace(0, 1, 10)
+            bw_grid = smooth_grid(u_med[:, None] * (1 - bw_v[None, :, None]) + u_wall[:, None] * bw_v[None, :, None]
+                                  + np.array([0, -.25 * CM, -.2 * CM])[None, None] * np.sin(np.pi * bw_v)[None, :, None], 1.0)
+            bw_th = (.16 - .05 * np.abs(2 * bw_v - 1))[None, :] * CM * np.ones((len(s_lat), 1))
+            broad_wings.append(sheet(bw_grid, bw_th, Z))
+        self.add('Broad ligament of uterus', 'ligament', *merge(*broad_wings),
+                 organ='Ligaments of uterus and ovaries')
+
     # ------------------------------------------------------------ bladder, ureters, urachus
     def bladder_field(self, P):
         neck = self.vulva.marks.neck
         c = self.bladder_centre
         d = P - c
-        f = (np.sqrt((d[:, 0] / (3.05 * CM)) ** 2 + (d[:, 1] / (2.3 * CM)) ** 2 + (d[:, 2] / (2.5 * CM)) ** 2) - 1) * 2.3 * CM
-        # neck: a short funnel down to the internal urethral orifice
-        top = self.P(-.6, -5.1)
-        f = smin(f, _capsule(P, top, neck, .62 * CM), .7 * CM)
-        # impressions of the uterus (above and behind) and of the pubic bones (in front, below)
-        # superior surface: flat under the body of the uterus (which rests on it), rising to the apex;
-        # anterior (inferolateral) surface: flat behind the pubic symphysis
-        top = (P - self.P(2.0, -6.0)) @ normalize(np.array([0, 1., -.12]))
-        n_front = normalize(np.array([0, -1.6, 2.4]))
-        front = np.linalg.norm(P - (self.P(-.6, -4.85) - n_front * 7 * CM), axis=1) - 7 * CM     # gently convex
-        f = smax(smax(f, top, .9 * CM), front, .8 * CM)
-        # apex: drawn out antero-superiorly into the urachus
-        f = smin(f, _capsule(P, self.P(1.9, -3.6), self.apex, .3 * CM), .8 * CM)
-        f = smax(f, -(self.uterus_field(P) - .2 * CM), .6 * CM)
-        f = smax(f, -self.bone_distance(P), .4 * CM)
-        f = smax(f, -(self.vagina_outer(P) - .15 * CM), .4 * CM)
+        # Smooth tilted ovoid in sagittal view (antero-superior axis ~28 deg above horizontal),
+        # fuller retropubic body and rounded dome/apex instead of flat plane cuts.
+        u_ap = normalize(np.array([0., .47, .88]))
+        u_si = normalize(np.array([0., .88, -.47]))
+        along = d @ u_ap
+        up = d @ u_si
+        lat = d[:, 0]
+        taper = 1. - .15 * smoothstep(-.5 * CM, 3.2 * CM, along)
+        a_lat = 3.15 * CM * taper
+        a_ap = 3.18 * CM
+        a_si = (2.42 - .22 * smoothstep(.4 * CM, 3.2 * CM, along)) * CM
+        f = (np.sqrt((lat / a_lat) ** 2 + (along / a_ap) ** 2 + (up / a_si) ** 2) - 1.) * np.minimum(a_si, a_lat)
+        # neck: smooth funnel down to the internal urethral orifice
+        f = smin(f, _capsule(P, self.P(-.25, -5.15), neck, .66 * CM), .85 * CM)
+        # apex: gently rounded urachal pole (no sharp triangular spike)
+        f = smin(f, _capsule(P, self.P(1.9, -2.75), self.apex, .56 * CM), .95 * CM)
+        # smooth anatomical impressions of adjacent uterus, pubic symphysis and anterior vaginal wall
+        f = smax(f, -(self.uterus_field(P) - .14 * CM), .5 * CM)
+        f = smax(f, -(self.bone_distance(P) - .05 * CM), .35 * CM)
+        f = smax(f, -(self.vagina_outer(P) - .14 * CM), .35 * CM)
         return f
 
     def build_urinary(self):
-        self.apex = self.P(2.75, -2.45)
-        self.bladder_centre = c = self.P(.85, -4.95)
+        self.apex = self.P(2.55, -1.9)
+        self.bladder_centre = c = self.P(1.12, -4.62)
         neck = self.vulva.marks.neck
         wall = .38 * CM
 
         def shell(P):
             f = self.bladder_field(P)
             return smax(f, -(f + wall), .02 * CM)
-        lo, hi = c - np.array([3.8, 3.0, 3.2]) * CM, c + np.array([3.8, 3.4, 3.6]) * CM
+        lo, hi = c - np.array([4.0, 3.3, 3.8]) * CM, c + np.array([4.0, 3.5, 4.1]) * CM
         V, F = extract(shell, lo, hi, .0007, 30000, keep_all=True)
         dA, dF = normalize(np.array([0, .62, .78])), normalize(np.array([0, -.45, -.89]))
         near_neck = lambda P: np.linalg.norm(P - neck, axis=1) - 1.25 * CM
@@ -994,6 +1060,42 @@ class Pelvis:
         lateral = np.abs(V[:, 0] - self.xu) / CM
         w = 1 - smoothstep(2.2, 5.8, lateral)
         return V + (target - old) * np.array([0, .6, 1.])[None] * w[:, None], F
+
+    def sigmoid_edit(self, V, F):
+        """Lift the lower loop of the HRA sigmoid colon cleanly above the modelled uterine fundus and bladder."""
+        if not hasattr(self, 'bladder_centre'):
+            self.apex = self.P(2.55, -1.9)
+            self.bladder_centre = self.P(1.12, -4.62)
+        P = V.copy()
+        tree = cKDTree(P)
+        clearance = .32 * CM
+        for _ in range(8):
+            fu = self.uterus_field(P)
+            fb = self.bladder_field(P)
+            d = np.minimum(fu, fb)
+            bad = d < clearance
+            if not bad.any():
+                break
+            Qb = P[bad]
+            h = 3e-4
+            grad = np.stack([(np.minimum(self.uterus_field(Qb + e), self.bladder_field(Qb + e)) -
+                              np.minimum(self.uterus_field(Qb - e), self.bladder_field(Qb - e))) / (2 * h)
+                             for e in np.eye(3) * h], -1)
+            # Bias displacement superiorly so the sigmoid loop drapes naturally above the fundus
+            dir_ = normalize(normalize(grad) + np.array([[0., .65, -.15]]))
+            shift = dir_ * (clearance - d[bad] + .06 * CM)[:, None]
+            total = np.zeros_like(P)
+            weights = np.zeros(len(P))
+            strongest = np.zeros(len(P))
+            for seed, vec in zip(np.flatnonzero(bad), shift):
+                near = tree.query_ball_point(P[seed], 2.4 * CM)
+                w = np.exp(-.5 * (np.linalg.norm(P[near] - P[seed], axis=1) / (.95 * CM)) ** 2)
+                total[near] += w[:, None] * vec
+                weights[near] += w
+                strongest[near] = np.maximum(strongest[near], w)
+            moving = weights > 0
+            P[moving] += total[moving] / weights[moving, None] * strongest[moving, None]
+        return P, F
 
     def build(self):
         self.build_uterus_vagina()

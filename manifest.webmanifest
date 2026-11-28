@@ -1,0 +1,19 @@
+{
+  "name": "Atlas anatomic 3D",
+  "short_name": "Atlas 3D",
+  "description": "Atlas anatomic 3D gratuit, în limba română, cu modele masculine, feminine și histologice.",
+  "lang": "ro",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a0d10",
+  "theme_color": "#0a0d10",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

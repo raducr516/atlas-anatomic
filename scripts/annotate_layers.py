@@ -122,7 +122,7 @@ LARYNX_CONNECTIVE = (r'arytenoid cartilage', r'cricoid', r'thyroid cartilage', r
                      r'thyrohyoid ligament', r'quadrangular membrane', r'cricopharyngeal ligament')
 DIGESTIVE_PERITONEUM = (r'omentum', r'mesocolon', r'meso-appendix', r'mesentery', r'peritone',
                         r'epiploic appendage', r'uterovesical pouch')
-DIGESTIVE_GLAND = (r'\bliver\b', r'hepatis', r'gallbladder', r'parotid', r'submandibular', r'sublingual',
+DIGESTIVE_GLAND = (r'\bliver\b', r'hepatis', r'hepatic segment', r'gallbladder', r'parotid', r'submandibular', r'sublingual',
                    r'caudate lobe', r'quadrate lobe', r'^(antero|postero|supero|infero)\w* segment')
 DIGESTIVE = (r'oesophag', r'esophag', r'stomach', r'duoden', r'jejun', r'ileum', r'ileocecal', r'colon',
              r'caecum', r'cecum', r'append', r'rectum', r'pancrea', r'bile', r'biliary', r'hepatic duct',
@@ -144,10 +144,10 @@ FASCIA = (r'iliotibial tract', r'\bfascia\b(?! latae)', r'^(deep |superficial )?
 SPINE = (r'vertebra', r'sacrum', r'coccyx', r'intervertebral', r'nucleus pulposus', r'longitudinal ligament',
          r'ligamenta flava', r'interspinous ligament', r'supraspinous ligament', r'nuchal ligament',
          r'spinal cord', r'cauda equina', r'spinal dura', r'spinal ganglion', r'root of spinal nerve')
-UPPER_LIMB_BONE = (r'humerus', r'radius', r'ulna\b', r'scaphoid', r'lunate', r'triquetrum', r'pisiform',
-                   r'trapezium', r'trapezoid bone', r'capitate', r'hamate', r'metacarpal', r'of hand')
+UPPER_LIMB_BONE = (r'humerus', r'radius', r'ulna\b', r'scaphoid', r'lunate', r'triquetrum', r'triquetral', r'pisiform',
+                   r'trapezium', r'trapezoid bone', r'capitate', r'hamate', r'metacarpal', r'of hand', r'\bfinger\b')
 LOWER_LIMB_BONE = (r'femur', r'patella', r'tibia', r'fibula', r'talus', r'calcaneus', r'navicular', r'cuboid',
-                   r'cuneiform', r'metatarsal', r'of foot', r'enthesis', r'intercondylar')
+                   r'cuneiform', r'metatarsal', r'of foot', r'\btoe\b', r'hallux', r'sesamoid', r'enthesis', r'intercondylar')
 
 
 def classify(row, retry=False):

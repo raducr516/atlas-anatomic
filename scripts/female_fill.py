@@ -671,7 +671,7 @@ def curve_hit(curve, centre, radius, stop):
     return curve[i - 1] + w * (curve[i] - curve[i - 1]), i
 
 
-def pose_chain(pivots, tip, curve, pad, scale_range=(.8, 1.25)):
+def pose_chain(pivots, tip, curve, pad, scale_range=(.8, 1.38)):
     """New positions of the pivots (the first stays) and the tip along `curve`, all segments scaled by
     one factor chosen so the tip ends `pad` short of the curve's end."""
     lengths = np.linalg.norm(np.diff(np.vstack([pivots, tip[None]]), axis=0), axis=1)
@@ -796,7 +796,7 @@ def keep_inside(fits, male, skin, margin=.0007, limit=.0025):
     return moved
 
 
-def fit_hand(male, bonehub, skin, side, pad=.0065, wrist_gap=.0018, log=print):
+def fit_hand(male, bonehub, skin, side, pad=.0052, wrist_gap=.0018, log=print):
     """Maps {male English name: transform} placing the male hand bones (`male`: {name: points}) of
     one side ('l'/'r') in the female hand.  Transforms are (1, linear, t) or similarities."""
     carpals = list(CARPAL_BONEHUB)
@@ -1085,7 +1085,7 @@ ORGAN_PAIRS = [
     (r'^(left|right) (atrium|ventricle)$', r'^(cardiac atrium|heart ventricle)$', None, 'affine', False),
     (r'lobe of (left|right) lung$', r'bronchopulmonary segment$', None, 'affine', True),
     (r'^(ascending aorta|aortic arch|thoracic aorta|abdominal aorta)$',
-     r'^(ascending aorta|arch of aorta|descending aorta)$', None, 'nearest', False),
+     r'^(ascending aorta|arch of aorta|descending aorta|thoracic aorta|abdominal aorta)$', None, 'nearest', False),
     (r'^inferior vena cava', r'^inferior vena cava$', None, 'nearest', False),
     (r'^superior vena cava$', r'^superior vena cava$', None, 'nearest', False),
     (r'^(left|right) common carotid artery$', r'^common carotid artery plus branches$', None, 'nearest', True),
@@ -1382,7 +1382,7 @@ CONNECTIVE_SKIP = re.compile(r'intervertebral disc|nucleus pulposus|knee joint|m
                              r'triradiate')
 # Female names that cover several male structures.
 EQUIVALENT = {
-    'aortic arch': 'arch of aorta', 'thoracic aorta': 'descending aorta', 'abdominal aorta': 'descending aorta',
+    'aortic arch': 'arch of aorta',
     'coeliac trunk': 'celiac trunk', 'inferior vena cava abdominal part': 'inferior vena cava',
     'inferior vena cava thoracic part': 'inferior vena cava', 'hepatic veins': 'hepatic vein',
     'common carotid artery': 'common carotid artery plus branches', 'bifurcation of pulmonary trunk': 'pulmonary trunk',

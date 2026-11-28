@@ -116,14 +116,51 @@ def main(folder):
     order = np.argsort(u_owner, kind='stable')
     bounds = np.searchsorted(u_owner[order], np.arange(len(structures) + 1))
 
+    # Multi-part modelled hollow/solid organs (Uterus, Urinary bladder) have internal flat partition caps
+    # where adjacent parts meet back-to-back. Exclude those internal partition triangles from ray occlusion
+    # and trace self-AO against the whole organ shell so no dark seam appears along the part boundaries.
+    SEAMLESS_ORGANS = {'Uterus', 'Urinary bladder'}
+    internal_tri = np.zeros(len(triangles), bool)
+    organ_groups = {}
+    for org in SEAMLESS_ORGANS:
+        part_idxs = [i for i, s in enumerate(structures) if s.get('count', 0) > 0 and s.get('sourceOrgan') == org]
+        if len(part_idxs) < 2:
+            continue
+        # Pure-numpy 1.5 mm voxel neighbourhood lookup (no scipy needed in aovenv)
+        cell_sets = {}
+        for i in part_idxs:
+            pts = positions[structures[i]['start']:structures[i]['start'] + structures[i]['count']]
+            cells = np.round(pts / 0.0015).astype(np.int64)
+            padded = [cells + [dx, dy, dz] for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)]
+            all_c = np.vstack(padded)
+            cell_sets[i] = set(map(tuple, all_c.tolist()))
+        for i in part_idxs:
+            s = structures[i]
+            t0, t1 = s['start'] // 3, (s['start'] + s['count']) // 3
+            pts = triangles[t0:t1].reshape(-1, 3)
+            other_cells = set().union(*(cell_sets[j] for j in part_idxs if j != i))
+            q_pts = np.round(pts / 0.0015).astype(np.int64)
+            near = np.array([tuple(row) in other_cells for row in q_pts.tolist()], dtype=bool)
+            # A triangle whose all 3 corners sit within ~1.5 mm of a sibling part is an internal cut cap.
+            internal_tri[t0:t1] = near.reshape(-1, 3).all(axis=1)
+            organ_groups[i] = part_idxs
+
     t = time.time()
+    organ_scenes = {}
     for index, s in enumerate(structures):
         if s['count'] == 0:
             continue
         ids = order[bounds[index]:bounds[index + 1]]
         if not len(ids):
             continue
-        scene = make_scene(triangles[s['start'] // 3:(s['start'] + s['count']) // 3])
+        if index in organ_groups:
+            org = s['sourceOrgan']
+            if org not in organ_scenes:
+                mask = np.isin(tri_owner, organ_groups[index]) & ~internal_tri
+                organ_scenes[org] = make_scene(triangles[mask])
+            scene = organ_scenes[org]
+        else:
+            scene = make_scene(triangles[s['start'] // 3:(s['start'] + s['count']) // 3])
         self_ao[ids] = occlusion(scene, u_pos[ids], u_norm[ids], SELF_RANGE, rng)
     print(f'  self AO {time.time() - t:.1f}s', flush=True)
 
@@ -133,7 +170,7 @@ def main(folder):
     inner = np.array([c in INNER for c in category])
     case = np.array([c in CASE for c in category])
     skin = np.array([c == 'skin' for c in category])
-    tri_valid = tri_owner >= 0
+    tri_valid = (tri_owner >= 0) & ~internal_tri
     t = time.time()
     for d in sorted(set(depth.tolist())):
         for is_inner in (False, True):

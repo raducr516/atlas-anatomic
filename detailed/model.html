@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0d10">
+  <title>Model detaliat · Atlas anatomic 3D</title>
+  <link rel="stylesheet" href="./detailed.css">
+  <script type="module" src="./viewer.mjs"></script>
+</head>
+<body class="viewer-page">
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-atlas" viewBox="0 0 24 24"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5Z M3 8l9 5 9-5 M12 13v8"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12 M18 6 6 18"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16 M9.9 5.8A9.6 9.6 0 0 1 12 5.5C18 5.5 21.5 12 21.5 12a16 16 0 0 1-2.6 3.4 M6.3 7.4A15.8 15.8 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.2-1"/></symbol>
+    <symbol id="i-cut" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9V3Z M15 3.5A8.5 8.5 0 0 1 20.5 9H15Z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14 M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7Z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3"/></symbol>
+    <symbol id="i-isolate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M4 4h4 M4 4v4 M20 4h-4 M20 4v4 M4 20h4 M4 20v-4 M20 20h-4 M20 20v-4"/></symbol>
+  </svg>
+  <header class="masthead">
+    <div class="brand">
+      <a class="back-link" href="./" aria-label="Înapoi la modelele detaliate"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>Modele</span></a>
+      <div class="title-block">
+        <h1 id="modelTitle">Model detaliat</h1>
+        <p id="modelLatin" class="latin"></p>
+      </div>
+    </div>
+    <nav class="head-actions">
+      <a class="quiet" href="../"><svg class="icon" aria-hidden="true"><use href="#i-atlas"/></svg><span>Înapoi la atlas</span></a>
+    </nav>
+  </header>
+
+  <main class="workspace">
+    <section class="visual-column" aria-label="Model 3D">
+      <div id="stage" class="stage">
+        <div id="scene" class="scene" aria-label="Model histologic interactiv în trei dimensiuni"></div>
+        <div id="labels" class="labels" aria-hidden="true"></div>
+        <div class="stage-overlay">
+          <div id="views" class="view-controls" role="group" aria-label="Vederi" hidden></div>
+          <div id="readout" class="readout" aria-hidden="true"></div>
+          <div class="tool-chips">
+            <button type="button" id="cutButton" class="chip" aria-pressed="true" hidden><svg class="icon" aria-hidden="true"><use href="#i-cut"/></svg><span id="cutLabel">Secțiune</span></button>
+            <button type="button" id="playButton" class="chip" aria-pressed="true" hidden><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>Mișcare</span></button>
+            <button type="button" id="partsButton" class="chip parts-chip" aria-expanded="false" aria-controls="catalog"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>Părți</span></button>
+          </div>
+          <div id="notice" class="scene-notice" aria-live="polite"><span class="loading-mark" aria-hidden="true"></span><span>Se construiește modelul…</span></div>
+          <div class="viewport-actions" aria-label="Navigare 3D">
+            <button type="button" id="zoomIn" title="Mărește" aria-label="Mărește"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="button" id="zoomOut" title="Micșorează" aria-label="Micșorează"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+            <button type="button" id="fitButton" title="Vederea inițială" aria-label="Vederea inițială"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+          </div>
+          <p id="hint" class="gesture-hint">Atinge o structură pentru detalii · trage pentru a roti · ciupește pentru mărire</p>
+          <section id="sheet" class="sheet" aria-live="polite" hidden>
+            <div class="sheet-head">
+              <span class="sheet-swatch" id="sheetSwatch"></span>
+              <div>
+                <h2 id="sheetName"></h2>
+                <p id="sheetLatin" class="latin"></p>
+              </div>
+              <button type="button" class="icon-only" id="sheetClose" aria-label="Închide"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            </div>
+            <p id="sheetText" class="sheet-text"></p>
+            <div class="sheet-actions">
+              <button type="button" id="sheetFocus" class="sheet-btn"><svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>Încadrează</button>
+              <button type="button" id="sheetIsolate" class="sheet-btn" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-isolate"/></svg>Izolează</button>
+              <button type="button" id="sheetHide" class="sheet-btn"><svg class="icon" aria-hidden="true"><use href="#i-eye-off"/></svg>Ascunde</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <aside id="catalog" class="catalog" aria-labelledby="partsHeading">
+      <div class="catalog-intro">
+        <p id="modelBlurb" class="blurb"></p>
+      </div>
+      <div class="subhead">
+        <h2 id="partsHeading">Părți <span id="partCount" class="count"></span></h2>
+        <button type="button" id="showAll" class="link-button">Arată toate</button>
+      </div>
+      <ul id="partList" class="part-list"></ul>
+      <footer class="catalog-footer">
+        <span>Model procedural original</span>
+        <a href="./">Toate modelele</a>
+      </footer>
+    </aside>
+  </main>
+</body>
+</html>
