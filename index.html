@@ -49,6 +49,12 @@
     <symbol id="icon-ghost" viewBox="0 0 24 24"><path d="M12 4a7 7 0 0 0-7 7v8l2.3-1.8L9.7 19 12 17.2 14.3 19l2.4-1.8L19 19v-8a7 7 0 0 0-7-7Z" stroke-dasharray="3 2.2"/><circle cx="9.5" cy="11" r="1"/><circle cx="14.5" cy="11" r="1"/></symbol>
     <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     <symbol id="icon-preset" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 9.5h8 M8 13.5h5"/></symbol>
+    <symbol id="icon-pen" viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5Z M14.5 5.5l3 3"/></symbol>
+    <symbol id="icon-eraser" viewBox="0 0 24 24"><path d="m7 20-4-4a2 2 0 0 1 0-2.8L14.2 2a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L11.8 18 M5.5 11.5l6.5 6.5 M11 20h10"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M7 7l1 13h8l1-13"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11 M8 11l4 4 4-4 M4 19h16"/></symbol>
+    <symbol id="icon-sheet" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8.5h7 M8.5 12.5h7 M8.5 16.5h4.5"/></symbol>
+    <symbol id="icon-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   </svg>
   <header class="masthead">
     <div class="brand">
@@ -70,12 +76,13 @@
     <section class="visual-column" aria-label="Vizualizare anatomică">
       <div id="stage" class="stage">
         <div id="scene" class="scene" aria-label="Model anatomic interactiv în trei dimensiuni"></div>
+        <canvas id="sketchCanvas" class="sketch-canvas" aria-hidden="true" hidden></canvas>
         <div class="stage-overlay">
           <div class="view-controls" aria-label="Vederi anatomice">
-            <button type="button" data-view="front" aria-pressed="true" disabled>Anterior</button>
-            <button type="button" data-view="back" aria-pressed="false" disabled>Posterior</button>
-            <button type="button" data-view="left" aria-pressed="false" disabled>Stânga</button>
-            <button type="button" data-view="right" aria-pressed="false" disabled>Dreapta</button>
+            <button type="button" data-view="front" title="Vedere anterioară (1)" aria-pressed="true" disabled>Anterior</button>
+            <button type="button" data-view="back" title="Vedere posterioară (2)" aria-pressed="false" disabled>Posterior</button>
+            <button type="button" data-view="left" title="Vedere laterală stângă (3)" aria-pressed="false" disabled>Stânga</button>
+            <button type="button" data-view="right" title="Vedere laterală dreaptă (4)" aria-pressed="false" disabled>Dreapta</button>
           </div>
           <div id="readout" class="readout readout-tr" aria-hidden="true"></div>
           <p id="levelToast" class="level-toast" aria-live="polite"></p>
@@ -89,16 +96,31 @@
             </svg>
           </div>
           <div id="sceneNotice" class="scene-notice" aria-live="polite"><span class="loading-mark" aria-hidden="true"></span><span>Se încarcă modelul anatomic…</span></div>
-          <div class="viewport-actions" aria-label="Comenzi de navigare 3D">
+          <div class="viewport-actions" aria-label="Comenzi de navigare și adnotare 3D">
+            <button type="button" id="drawButton" title="Creion pentru adnotare pe ecran — Apple Pencil / tactil (D)" aria-label="Creion pentru adnotare pe ecran" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#icon-pen"/></svg></button>
+            <button type="button" id="exportButton" title="Salvează planșa ca imagine PNG" aria-label="Salvează planșa ca imagine PNG" disabled><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg></button>
             <button type="button" id="panButton" title="Deplasare cu un deget" aria-label="Deplasare cu un deget" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#icon-pan"/></svg></button>
             <button type="button" id="zoomInButton" title="Mărește" aria-label="Mărește" disabled><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
             <button type="button" id="zoomOutButton" title="Micșorează" aria-label="Micșorează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
-            <button type="button" id="fitButton" title="Încadrează" aria-label="Încadrează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-fit"/></svg></button>
+            <button type="button" id="fitButton" title="Încadrează (F)" aria-label="Încadrează" disabled><svg class="icon" aria-hidden="true"><use href="#icon-fit"/></svg></button>
+          </div>
+          <div id="sketchBar" class="sketch-bar" role="toolbar" aria-label="Instrumente de desen pe planșă" hidden>
+            <div class="ink-group" role="group" aria-label="Culoare creion">
+              <button type="button" class="ink-swatch" data-ink="#f4b03c" style="--ink:#f4b03c" aria-label="Chihlimbar" title="Chihlimbar" aria-pressed="true"></button>
+              <button type="button" class="ink-swatch" data-ink="#e8454a" style="--ink:#e8454a" aria-label="Roșu arterial" title="Roșu arterial" aria-pressed="false"></button>
+              <button type="button" class="ink-swatch" data-ink="#4b96f8" style="--ink:#4b96f8" aria-label="Albastru venos" title="Albastru venos" aria-pressed="false"></button>
+              <button type="button" class="ink-swatch" data-ink="#5ccfdb" style="--ink:#5ccfdb" aria-label="Cian de secțiune" title="Cian de secțiune" aria-pressed="false"></button>
+            </div>
+            <button type="button" class="vis-btn" id="sketchEraser" aria-pressed="false" title="Gumă de șters"><svg class="icon" aria-hidden="true"><use href="#icon-eraser"/></svg><span>Gumă</span></button>
+            <button type="button" class="vis-btn" id="sketchUndo" title="Anulează ultima linie" disabled><svg class="icon" aria-hidden="true"><use href="#icon-undo"/></svg></button>
+            <button type="button" class="vis-btn" id="sketchClear" title="Șterge tot desenul" disabled><svg class="icon" aria-hidden="true"><use href="#icon-trash"/></svg></button>
+            <button type="button" class="vis-btn sketch-done" id="sketchDone" title="Ieși din modul desen și revino la rotirea 3D"><span>Gata</span></button>
           </div>
           <div id="visibilityBar" class="visibility-bar" role="toolbar" aria-label="Vizibilitate și istoric" hidden>
             <button type="button" class="vis-btn" id="undoButton" title="Anulează ultima modificare (Ctrl+Z)" disabled><svg class="icon" aria-hidden="true"><use href="#icon-undo"/></svg><span>Undo</span></button>
             <button type="button" class="vis-btn" id="peekHiddenButton" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg><span id="peekHiddenLabel">Arată ascunsele</span></button>
             <button type="button" class="vis-btn" id="showAllButton" hidden><span>Arată tot</span></button>
+            <button type="button" class="vis-btn" id="clearSketchQuick" title="Șterge adnotările desenate" hidden><svg class="icon" aria-hidden="true"><use href="#icon-trash"/></svg><span>Șterge desenul</span></button>
           </div>
           <div id="selectionBar" class="selection-bar" hidden>
             <span id="selectionDot" class="category-dot"></span>
@@ -107,10 +129,11 @@
               <span id="selectionDetail"></span>
             </div>
             <div class="selection-actions">
-              <button type="button" class="selection-btn" id="hideButton" title="Ascunde structura selectată"><svg class="icon" aria-hidden="true"><use href="#icon-eye-off"/></svg><span id="hideButtonLabel">Ascunde</span></button>
-              <button type="button" class="selection-btn" id="ghostButton" aria-pressed="false" title="Estompează structura (transparent / fantomă)"><svg class="icon" aria-hidden="true"><use href="#icon-ghost"/></svg><span>Estompează</span></button>
-              <button type="button" class="selection-isolate" id="isolateButton">Izolează</button>
-              <button type="button" class="icon-only" id="clearButton" title="Șterge selecția" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+              <button type="button" class="selection-btn mobile-info-btn" id="jumpInfoButton" title="Mergi la fișa descriptivă"><svg class="icon" aria-hidden="true"><use href="#icon-sheet"/></svg><span>Fișă</span></button>
+              <button type="button" class="selection-btn" id="hideButton" title="Ascunde structura selectată (H)"><svg class="icon" aria-hidden="true"><use href="#icon-eye-off"/></svg><span id="hideButtonLabel">Ascunde</span></button>
+              <button type="button" class="selection-btn" id="ghostButton" aria-pressed="false" title="Estompează structura — transparent / fantomă (G)"><svg class="icon" aria-hidden="true"><use href="#icon-ghost"/></svg><span>Estompează</span></button>
+              <button type="button" class="selection-isolate" id="isolateButton" title="Izolează structura selectată (I)">Izolează</button>
+              <button type="button" class="icon-only" id="clearButton" title="Șterge selecția (Esc)" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
             </div>
           </div>
           <p id="gestureHint" class="gesture-hint" hidden><span>Un deget: rotește</span><span>Două degete: mărește sau deplasează</span></p>
@@ -197,6 +220,8 @@
       <dt>Sisteme, regiuni și planșe presetate</dt><dd>Bara de sisteme pornește sau oprește fiecare sistem, iar − și + schimbă stratul. Alege o regiune sau o vedere din Vederi presetate pentru a deschide direct sistemele, straturile și unghiul camerei potrivite. Pentru structura microscopică a țesuturilor, deschide Histologie 3D din antet.</dd>
       <dt>Căutare</dt><dd>Caută după numele românesc, latin sau englez. Dacă structura găsită este ascunsă, atlasul pornește sistemul ei și urcă nivelul cât e nevoie ca să o arate.</dd>
       <dt>Secțiuni</dt><dd>Alege planul (Axial, Sagital, Coronal) și deplasează-l prin model cu glisorul. Folosește ținta pentru vederea perpendiculară și săgețile pentru a inversa partea păstrată. Linia deschisă la culoare urmărește intersecția modelului cu planul. În Felie 2D, contururile închise sunt umplute în culoarea structurii.</dd>
+      <dt>Adnotare pe ecran și export PNG</dt><dd>Butonul Creion (sau tasta D) activează desenul direct peste scena 3D, cu suport pentru presiunea Apple Pencil, patru culori anatomice și gumă. Butonul de descărcare salvează planșa curentă împreună cu adnotările ca imagine PNG pentru notițe.</dd>
+      <dt>Scurtături de tastatură</dt><dd>Apasă / sau Ctrl+K pentru căutare, H pentru ascundere, G pentru estompare, I pentru izolare, F pentru încadrare, D pentru creion, 1–4 pentru vederile standard, Ctrl+Z pentru Undo și Esc pentru deselectare.</dd>
     </dl>
     <p>Descrierile sunt redactate original, după informațiile din Frank H. Netter, <i>Atlas de anatomie a omului</i>, ediția a 3-a. Numerele de planșă te trimit la atlasul tipărit.</p>
     <p id="modelSource">Modelul masculin folosește datele anatomice Z-Anatomy.</p>

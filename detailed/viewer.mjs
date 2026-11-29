@@ -85,6 +85,7 @@ let currentView = 0;
 let needsRender = true;
 let fly = null;
 const labels = [];
+const partUndo = [];
 
 /* ── Build ───────────────────────────────────────────────── */
 try {
@@ -134,7 +135,9 @@ function registerParts() {
     p.materials = [...new Set(p.objects.flatMap((o) => (Array.isArray(o.material) ? o.material : [o.material])))];
     for (const m of p.materials) {
       if (m.emissive) m.userData.baseEmissive ??= { color: m.emissive.clone(), intensity: m.emissiveIntensity };
+      m.userData.baseAlpha ??= { transparent: m.transparent, opacity: m.opacity ?? 1, depthWrite: m.depthWrite ?? true };
     }
+    p.ghosted = false;
     p.visible = p.hidden ? false : true;
     if (p.hidden) setPartVisible(p, false, true);
     if (!p.color) {
@@ -230,12 +233,64 @@ function buildPartList() {
     eye.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>`;
     eye.setAttribute('aria-label', `Arată sau ascunde: ${p.name}`);
     eye.setAttribute('aria-pressed', String(p.visible));
-    eye.addEventListener('click', () => { exitIsolate(); setPartVisible(p, !p.visible); });
+    eye.addEventListener('click', () => { pushPartUndo(); exitIsolate(); setPartVisible(p, !p.visible); });
     li.append(row, eye);
     p.li = li; p.row = row; p.eye = eye;
     list.appendChild(li);
   }
-  $('showAll').addEventListener('click', () => { exitIsolate(); parts.forEach((p) => setPartVisible(p, true)); });
+  $('showAll').addEventListener('click', () => {
+    pushPartUndo();
+    exitIsolate();
+    parts.forEach((p) => { setPartGhosted(p, false); setPartVisible(p, true); });
+  });
+}
+
+function pushPartUndo() {
+  partUndo.push({
+    isolated: isolated?.id || null,
+    selected: selected?.id || null,
+    states: parts.map((p) => ({ id: p.id, visible: p.visible, ghosted: p.ghosted })),
+  });
+  if (partUndo.length > 24) partUndo.shift();
+  const u = $('undoPart');
+  if (u) u.hidden = false;
+}
+
+function undoPartChange() {
+  const prev = partUndo.pop();
+  if (!prev) return;
+  isolated = prev.isolated ? parts.find((p) => p.id === prev.isolated) || null : null;
+  for (const st of prev.states) {
+    const p = parts.find((q) => q.id === st.id);
+    if (!p) continue;
+    setPartGhosted(p, st.ghosted);
+    setPartVisible(p, st.visible);
+  }
+  const sel = prev.selected ? parts.find((p) => p.id === prev.selected) || null : null;
+  select(sel);
+  const u = $('undoPart');
+  if (u) u.hidden = partUndo.length === 0;
+}
+
+function setPartGhosted(p, on) {
+  p.ghosted = Boolean(on);
+  for (const m of p.materials) {
+    const base = m.userData.baseAlpha;
+    if (!base) continue;
+    if (p.ghosted) {
+      m.transparent = true;
+      m.opacity = Math.min(base.opacity, 0.22);
+      m.depthWrite = false;
+    } else {
+      m.transparent = base.transparent;
+      m.opacity = base.opacity;
+      m.depthWrite = base.depthWrite;
+    }
+    m.needsUpdate = true;
+  }
+  if (p.li) p.li.dataset.ghosted = String(p.ghosted);
+  if (selected === p && $('sheetGhost')) $('sheetGhost').setAttribute('aria-pressed', String(p.ghosted));
+  needsRender = true;
 }
 
 function setPartVisible(p, on, silent = false) {
@@ -286,6 +341,7 @@ function select(p, { focus = false, fromList = false } = {}) {
   $('sheetText').textContent = p.description;
   $('sheetSwatch').style.background = p.color;
   $('sheetIsolate').setAttribute('aria-pressed', String(isolated === p));
+  if ($('sheetGhost')) $('sheetGhost').setAttribute('aria-pressed', String(Boolean(p.ghosted)));
   $('sheet').hidden = false;
   $('hint').hidden = true;
   if (fromList) p.row.scrollIntoView({ block: 'nearest' });
@@ -350,7 +406,10 @@ function pick(clientX, clientY) {
   ray.setFromCamera(ndc, camera);
   const objs = [...partByObject.keys()].filter(effectivelyVisible);
   const hits = ray.intersectObjects(objs, false).filter((h) => !clipped(h));
-  const solid = hits.find((h) => !partByObject.get(h.object).envelope);
+  const solid = hits.find((h) => {
+    const owner = partByObject.get(h.object);
+    return !owner.envelope && !owner.ghosted;
+  });
   const hit = solid || hits[0];
   return hit ? partByObject.get(hit.object) : null;
 }
@@ -395,12 +454,64 @@ function setupTools() {
   $('fitButton').addEventListener('click', () => { exitIsolate(); goToView(currentView); });
   $('sheetClose').addEventListener('click', () => select(null));
   $('sheetFocus').addEventListener('click', () => selected && focusPart(selected));
-  $('sheetHide').addEventListener('click', () => selected && setPartVisible(selected, false));
-  $('sheetIsolate').addEventListener('click', () => selected && isolate(selected));
+  if ($('sheetGhost')) $('sheetGhost').addEventListener('click', () => {
+    if (!selected) return;
+    pushPartUndo();
+    setPartGhosted(selected, !selected.ghosted);
+  });
+  $('sheetHide').addEventListener('click', () => {
+    if (!selected) return;
+    pushPartUndo();
+    setPartVisible(selected, false);
+  });
+  $('sheetIsolate').addEventListener('click', () => {
+    if (!selected) return;
+    pushPartUndo();
+    isolate(selected);
+  });
+  if ($('undoPart')) $('undoPart').addEventListener('click', undoPartChange);
+  if ($('exportPng')) $('exportPng').addEventListener('click', exportHistologyPng);
   $('partsButton').addEventListener('click', () => $('catalog').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }));
-  addEventListener('keydown', (e) => { if (e.key === 'Escape') select(null); });
+  addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (partUndo.length) { e.preventDefault(); undoPartChange(); }
+      return;
+    }
+    if (e.key === 'Escape') { select(null); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'f') { if (selected) focusPart(selected); else goToView(currentView); }
+    else if (k === 'g' && selected) { pushPartUndo(); setPartGhosted(selected, !selected.ghosted); }
+    else if (k === 'h' && selected) { pushPartUndo(); setPartVisible(selected, false); }
+    else if (k === 'i' && selected) { pushPartUndo(); isolate(selected); }
+    else if (k >= '1' && k <= '9' && Number(k) <= views.length) goToView(Number(k) - 1);
+  });
   controls.addEventListener('change', () => { needsRender = true; });
   controls.addEventListener('start', () => { fly = null; $('hint').style.opacity = '0'; });
+}
+
+function exportHistologyPng() {
+  const w = host.clientWidth || 1280;
+  const h = host.clientHeight || 800;
+  const out = document.createElement('canvas');
+  out.width = Math.round(w * dpr);
+  out.height = Math.round(h * dpr);
+  const ctx = out.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.45, Math.max(w, h) * 0.65);
+  grad.addColorStop(0, '#0d1317');
+  grad.addColorStop(1, '#030506');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  renderer.render(scene, camera);
+  ctx.drawImage(renderer.domElement, 0, 0, w, h);
+  ctx.font = '500 12px ui-monospace, "SF Mono", Menlo, monospace';
+  ctx.fillStyle = 'rgba(147, 161, 171, 0.85)';
+  ctx.fillText(`Histologie 3D · ${meta.title}${selected ? ' · ' + selected.name : ''}`, 20, h - 16);
+  const a = document.createElement('a');
+  a.download = `histologie-3d-${meta.id}.png`;
+  a.href = out.toDataURL('image/png');
+  a.click();
 }
 
 function dolly(k) {

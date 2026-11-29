@@ -183,8 +183,18 @@ h1, h2, h3, p { margin: 0; }
 .scene canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .scene canvas:active { cursor: grabbing; }
 .scene.is-panning canvas { cursor: move; }
-.stage-overlay { pointer-events: none; z-index: 1; }
-.stage-overlay button, .scene-notice button { pointer-events: auto; }
+.sketch-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  touch-action: none;
+}
+.stage.is-drawing .sketch-canvas { pointer-events: auto; cursor: crosshair; }
+.stage-overlay { pointer-events: none; z-index: 2; }
+.stage-overlay button, .scene-notice button, .sketch-bar { pointer-events: auto; }
 
 /* Readouts in the corners, like the text burned into a study */
 .readout {
@@ -327,6 +337,48 @@ h1, h2, h3, p { margin: 0; }
 }
 .vis-btn .icon { width: 16px; height: 16px; }
 .vis-btn[aria-pressed="true"] { background: #0f2a2d; color: var(--plane); }
+
+/* Apple Pencil / screen sketch toolbar */
+.sketch-bar {
+  position: absolute;
+  top: 68px;
+  left: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100% - 44px);
+  padding: 4px 6px;
+  border: 1px solid #5a4416;
+  border-radius: 8px;
+  background: #0d0b06f2;
+  box-shadow: 0 14px 32px -12px #000b;
+}
+.ink-group { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 4px; border-right: 1px solid var(--stroke); }
+.ink-swatch {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.ink-swatch::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 1.5px solid #fff3;
+  transition: transform 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+.ink-swatch[aria-pressed="true"]::before {
+  transform: scale(1.22);
+  border-color: #fff;
+  box-shadow: 0 0 0 2px #0d0b06, 0 0 0 3.5px var(--ink);
+}
+.sketch-done { background: var(--accent); color: var(--accent-ink); font-weight: 650; }
+.selection-btn.mobile-info-btn, .info-chip.jump-stage-btn { display: none; }
 
 /* Selection: an annotation tag pinned to the bottom of the screen */
 .selection-bar {
@@ -609,7 +661,7 @@ h1, h2, h3, p { margin: 0; }
 }
 .slice-toggle[aria-pressed='true'] { color: var(--plane); border-color: #1f5a60; background: #0f2a2d; }
 .scene .slice-canvas { position: absolute; inset: 0; cursor: move; }
-.slice-active .view-controls, .slice-active #panButton, .slice-active .readout-tr { display: none; }
+.slice-active .view-controls, .slice-active #panButton, .slice-active .readout-tr, .is-drawing .readout-tr { display: none; }
 .slice-badge {
   position: absolute;
   top: 22px;
@@ -893,19 +945,28 @@ h1, h2, h3, p { margin: 0; }
 }
 
 /* iPad portrait / small laptops */
+@media (max-width: 1080px) {
+  .visual-column {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'stage' 'systems' 'region' 'tools';
+  }
+}
 @media (max-width: 1024px) {
   .workspace { grid-template-columns: minmax(0, 1fr) 320px; }
   .readout-tr { display: none; }
   .visibility-bar { top: 66px; left: 22px; right: auto; }
+  .sketch-bar { top: 66px; left: 22px; }
 }
 @media (max-width: 860px) {
   .workspace { display: flex; flex-direction: column; height: auto; min-height: 0; }
-  .visual-column { flex: none; }
+  .visual-column { flex: none; grid-template-rows: auto auto auto auto; }
   .stage { min-height: 440px; height: 58vh; height: 58svh; }
   .catalog { min-height: 520px; max-height: none; }
   .info { max-height: none; }
   .result-scroll { max-height: 56svh; }
   .orientation { top: 70px; }
+  .selection-btn.mobile-info-btn, .info-chip.jump-stage-btn { display: inline-flex; }
 }
 @media (max-width: 650px) {
   body { padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }

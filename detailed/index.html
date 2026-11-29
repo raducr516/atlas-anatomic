@@ -46,8 +46,7 @@
       li.innerHTML = `
         <a class="card pending" href="./model.html?m=${m.id}">
           <div class="card-shot">
-            <span class="card-index">${String(i + 1).padStart(2, '0')}</span>
-            <img alt="" loading="${i < 4 ? 'eager' : 'lazy'}" decoding="async" width="800" height="600">
+            <img alt="" aria-hidden="true" loading="${i < 4 ? 'eager' : 'lazy'}" decoding="async" width="800" height="600">
             <span class="card-scale"></span>
           </div>
           <div class="card-body"><h2></h2><p class="latin"></p><p></p></div>

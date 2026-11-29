@@ -37,7 +37,7 @@ const state = {
 };
 const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const FEMALE_ASSET_VERSION = 'vhf-3';
+const FEMALE_ASSET_VERSION = 'vhf-4';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
@@ -452,9 +452,157 @@ function togglePeekHidden() {
   showToast(state.peekingHidden ? 'Structurile ascunse sunt afișate transparent' : 'Structurile ascunse sunt din nou mascate');
 }
 
+const sketch = {
+  active: false,
+  eraser: false,
+  color: '#f4b03c',
+  strokes: [],
+  current: null,
+};
+
+function redrawSketch() {
+  const canvas = $('sketchCanvas');
+  if (!canvas) return;
+  const stage = $('stage');
+  const w = stage.clientWidth || 1;
+  const h = stage.clientHeight || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const all = sketch.current ? [...sketch.strokes, sketch.current] : sketch.strokes;
+  for (const s of all) {
+    if (!s.pts.length) continue;
+    ctx.save();
+    ctx.globalCompositeOperation = s.eraser ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = s.eraser ? '#000' : s.color;
+    ctx.fillStyle = s.eraser ? '#000' : s.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const baseW = s.eraser ? 20 : 3.2;
+    if (s.pts.length === 1) {
+      const [u, v, pr] = s.pts[0];
+      ctx.beginPath();
+      ctx.arc(u * w, v * h, baseW * (0.4 + 0.5 * pr), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      for (let i = 1; i < s.pts.length; i++) {
+        const [u0, v0, p0] = s.pts[i - 1];
+        const [u1, v1, p1] = s.pts[i];
+        ctx.lineWidth = baseW * (0.55 + 0.85 * ((p0 + p1) * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(u0 * w, v0 * h);
+        ctx.lineTo(u1 * w, v1 * h);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  canvas.hidden = !sketch.active && sketch.strokes.length === 0 && !sketch.current;
+  $('sketchUndo').disabled = sketch.strokes.length === 0;
+  $('sketchClear').disabled = sketch.strokes.length === 0;
+  updateVisibilityBar();
+}
+
+function setDrawMode(on) {
+  sketch.active = Boolean(on);
+  $('stage').classList.toggle('is-drawing', sketch.active);
+  $('drawButton').setAttribute('aria-pressed', String(sketch.active));
+  $('sketchBar').hidden = !sketch.active;
+  if (sketch.active && state.panning) setPan(false);
+  viewer?.setOrbitEnabled(!sketch.active);
+  redrawSketch();
+  if (sketch.active) showToast('Mod creion activ · desenează pe ecran (D sau Gata pentru ieșire)');
+}
+
+function clearSketch(silent = false) {
+  sketch.strokes.length = 0;
+  sketch.current = null;
+  redrawSketch();
+  if (!silent) showToast('Adnotările au fost șterse');
+}
+
+function exportStudyPng() {
+  if (!viewer) return;
+  const stage = $('stage');
+  const w = stage.clientWidth || 1280;
+  const h = stage.clientHeight || 800;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const out = document.createElement('canvas');
+  out.width = Math.round(w * dpr);
+  out.height = Math.round(h * dpr);
+  const ctx = out.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.45, Math.max(w, h) * 0.65);
+  grad.addColorStop(0, '#0d1317');
+  grad.addColorStop(1, '#030506');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  viewer.drawToCanvas(ctx, w, h);
+  const sc = $('sketchCanvas');
+  if (sc && !sc.hidden && sketch.strokes.length) ctx.drawImage(sc, 0, 0, w, h);
+  const entry = rowById?.get(state.selected);
+  const caption = [
+    'Atlas anatomic 3D',
+    BODY === 'f' ? 'Corp feminin' : 'Corp masculin',
+    entry ? structureTitle(entry) : (state.region === 'all' ? 'Ansamblu' : regions[state.region]),
+  ].filter(Boolean).join(' · ');
+  ctx.font = '500 12px ui-monospace, "SF Mono", Menlo, monospace';
+  ctx.fillStyle = 'rgba(147, 161, 171, 0.85)';
+  ctx.fillText(caption, 20, h - 16);
+  const slugName = entry ? entry.id : state.region;
+  const link = document.createElement('a');
+  link.download = `atlas-3d-${BODY === 'f' ? 'femeie' : 'barbat'}-${slugName}.png`;
+  link.href = out.toDataURL('image/png');
+  link.click();
+  showToast('Planșa a fost salvată ca PNG');
+}
+
+function setupSketchEvents() {
+  const canvas = $('sketchCanvas');
+  let activePointer = null;
+  const normPt = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const pr = e.pointerType === 'pen' ? Math.max(0.15, e.pressure || 0.5) : 0.55;
+    return [(e.clientX - r.left) / Math.max(1, r.width), (e.clientY - r.top) / Math.max(1, r.height), pr];
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!sketch.active || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (activePointer !== null) return;
+    activePointer = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    sketch.current = { color: sketch.color, eraser: sketch.eraser, pts: [normPt(e)] };
+    redrawSketch();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activePointer || !sketch.current) return;
+    const pt = normPt(e);
+    const prev = sketch.current.pts[sketch.current.pts.length - 1];
+    if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 0.0015) {
+      sketch.current.pts.push(pt);
+      redrawSketch();
+    }
+  });
+  const finish = (e) => {
+    if (e.pointerId !== activePointer) return;
+    if (sketch.current?.pts.length) sketch.strokes.push(sketch.current);
+    sketch.current = null;
+    activePointer = null;
+    redrawSketch();
+  };
+  canvas.addEventListener('pointerup', finish);
+  canvas.addEventListener('pointercancel', finish);
+  new ResizeObserver(() => { if (sketch.strokes.length || sketch.active) redrawSketch(); }).observe($('stage'));
+}
+
 function updateVisibilityBar() {
   const hasMods = state.hidden.size > 0 || state.ghosted.size > 0 || state.isolated !== null || state.peekingHidden;
-  $('visibilityBar').hidden = !hasMods && undoStack.length === 0;
+  const hasSketch = !sketch.active && sketch.strokes.length > 0;
+  $('visibilityBar').hidden = sketch.active || (!hasMods && undoStack.length === 0 && !hasSketch);
   $('undoButton').disabled = undoStack.length === 0;
   $('peekHiddenButton').hidden = state.hidden.size === 0 && !state.peekingHidden;
   $('peekHiddenButton').setAttribute('aria-pressed', String(state.peekingHidden));
@@ -462,6 +610,7 @@ function updateVisibilityBar() {
     ? `Arată ascunsele (${labels.format(state.hidden.size)})`
     : 'Arată ascunsele';
   $('showAllButton').hidden = !hasMods;
+  $('clearSketchQuick').hidden = !hasSketch;
 }
 
 function resultRow(entry) {
@@ -676,9 +825,14 @@ function renderInfo(entry, branches = [], attachments = null) {
   const tools = element('div', 'info-tools');
   const focusBtn = element('button', 'info-chip');
   focusBtn.type = 'button';
+  focusBtn.title = 'Încadrează structura (F)';
   focusBtn.append(icon('fit'), span('Încadrează'));
   focusBtn.addEventListener('click', () => viewer.focus(entry.id, { isolated: state.isolated !== null }));
-  tools.append(focusBtn);
+  const stageJumpBtn = element('button', 'info-chip jump-stage-btn');
+  stageJumpBtn.type = 'button';
+  stageJumpBtn.append(icon('up'), span('Scenă 3D'));
+  stageJumpBtn.addEventListener('click', () => $('stage').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  tools.append(focusBtn, stageJumpBtn);
 
   if (entry.category === 'muscle' && attachments) {
     const attBtn = element('button', 'info-chip');
@@ -924,6 +1078,8 @@ function resetAtlas() {
   $('structureSearch').value = '';
   clearTimeout(toastTimer);
   $('levelToast').classList.remove('is-shown');
+  setDrawMode(false);
+  clearSketch(true);
   setPan(false);
   updateSection();
   applyGeometry();
@@ -974,10 +1130,35 @@ function updateOrientation(camera) {
 
 function addControls() {
   const live = [
-    'resetButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton',
+    'resetButton', 'drawButton', 'exportButton', 'panButton', 'zoomInButton', 'zoomOutButton', 'fitButton',
     'structureSearch', 'regionSelect', 'presetSelect', 'regionPresetButton',
   ];
   for (const id of live) $(id).disabled = false;
+  setupSketchEvents();
+  $('drawButton').addEventListener('click', () => setDrawMode(!sketch.active));
+  $('exportButton').addEventListener('click', exportStudyPng);
+  $('sketchDone').addEventListener('click', () => setDrawMode(false));
+  $('sketchEraser').addEventListener('click', () => {
+    sketch.eraser = !sketch.eraser;
+    $('sketchEraser').setAttribute('aria-pressed', String(sketch.eraser));
+  });
+  $('sketchUndo').addEventListener('click', () => {
+    sketch.strokes.pop();
+    redrawSketch();
+  });
+  $('sketchClear').addEventListener('click', () => clearSketch());
+  $('clearSketchQuick').addEventListener('click', () => clearSketch());
+  for (const sw of document.querySelectorAll('.ink-swatch')) {
+    sw.addEventListener('click', () => {
+      sketch.color = sw.dataset.ink;
+      sketch.eraser = false;
+      $('sketchEraser').setAttribute('aria-pressed', 'false');
+      for (const b of document.querySelectorAll('.ink-swatch')) b.setAttribute('aria-pressed', String(b === sw));
+    });
+  }
+  $('jumpInfoButton').addEventListener('click', () => {
+    $('infoPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   for (const button of viewButtons) {
     button.disabled = false;
     button.addEventListener('click', () => state.region === 'all'
@@ -1063,15 +1244,53 @@ function addControls() {
     $('resultList').children[previousCount]?.firstElementChild?.focus();
   });
   window.addEventListener('keydown', (event) => {
+    const active = document.activeElement;
+    const inField = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      $('structureSearch').focus();
+      $('structureSearch').select();
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
-      const active = document.activeElement;
-      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+      if (inField) return;
+      if (sketch.active && sketch.strokes.length > 0) {
+        event.preventDefault();
+        sketch.strokes.pop();
+        redrawSketch();
+        return;
+      }
       if (undoStack.length > 0) {
         event.preventDefault();
         undo();
       }
-    } else if (event.key === 'Escape' && state.selected && !$('helpDialog').open) {
-      $('clearButton').click();
+      return;
+    }
+    if (event.key === 'Escape' && !$('helpDialog').open) {
+      if (inField) { active.blur(); return; }
+      if (sketch.active) { setDrawMode(false); return; }
+      if (state.selected) $('clearButton').click();
+      return;
+    }
+    if (inField || event.metaKey || event.ctrlKey || event.altKey || $('helpDialog').open) return;
+    const key = event.key.toLowerCase();
+    if (event.key === '/') {
+      event.preventDefault();
+      $('structureSearch').focus();
+      $('structureSearch').select();
+    } else if (key === 'h' && state.selected) {
+      toggleHideSelected();
+    } else if (key === 'g' && state.selected) {
+      toggleGhostSelected();
+    } else if (key === 'i' && state.selected) {
+      $('isolateButton').click();
+    } else if (key === 'f') {
+      $('fitButton').click();
+    } else if (key === 'd') {
+      setDrawMode(!sketch.active);
+    } else if (key >= '1' && key <= '4') {
+      const targetBtn = viewButtons[Number(key) - 1];
+      targetBtn?.click();
     }
   });
 }

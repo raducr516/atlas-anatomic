@@ -14,7 +14,7 @@ const views = {
 const PALETTE_WIDTH = 256;
 const PICK_SIZE = 7;
 const ACCENT = new THREE.Color('#ffc46b');
-const AO_VERSION = 'ao-1';
+const AO_VERSION = 'ao-2';
 
 // quality presets: detail = procedural micro-structure, ratio = max device pixel ratio
 const QUALITY = {
@@ -939,5 +939,22 @@ export class Viewer {
     this.controls.touches.ONE = enabled ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
     this.controls.mouseButtons.LEFT = enabled ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
     this.host.classList.toggle('is-panning', enabled);
+  }
+
+  setOrbitEnabled(enabled) {
+    this.controls.enabled = Boolean(enabled);
+  }
+
+  drawToCanvas(ctx, width, height) {
+    if (!this.slice.canvas.hidden) {
+      if (this.sectionDirty) this.slice.update(this.visible, this.clip, this.sectionBounds);
+      this.sectionDirty = false;
+      ctx.drawImage(this.slice.canvas, 0, 0, width, height);
+      return;
+    }
+    if (this.sectionDirty) this.updateContours();
+    this.beforeRender();
+    this.renderer.render(this.scene, this.camera);
+    ctx.drawImage(this.renderer.domElement, 0, 0, width, height);
   }
 }

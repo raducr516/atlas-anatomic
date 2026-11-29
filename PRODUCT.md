@@ -19,7 +19,7 @@ Free, in Romanian, works in the browser with no install; male and female bodies;
 Used alongside the printed/PDF Netter atlas and course notes; long study sessions; search-driven ("unde e mușchiul X?").
 
 ## Capabilities and Constraints
-Static site on GitHub Pages; three.js viewer; ~2200 Z-Anatomy structures + HRA female pelvis; descriptions are original text (no Netter text or images may be reproduced — only plate references). Data: CC BY-SA 4.0 (Z-Anatomy), CC BY 4.0 (HRA).
+Static site on GitHub Pages (PWA-ready for iPad home screen); three.js WebGL2 viewer; ~2226 male structures (Z-Anatomy) + ~2850 female structures (HuBMAP HRA, Andreassen VHF lower limb, BoneHub VHF bones, non-rigidly adapted Z-Anatomy structures including 21 individual cranial/facial bones and 54 hand bones, and procedurally modelled female pelvis/vulva) + 8 interactive 3D histological models; descriptions are original Romanian text (no Netter text or images may be reproduced — only plate references). Data: CC BY-SA 4.0 (Z-Anatomy), CC BY 4.0 (HRA, Andreassen, BoneHub, original procedural models).
 
 ## Product Principles
 - The 3D body is the work; UI stays out of its way.
