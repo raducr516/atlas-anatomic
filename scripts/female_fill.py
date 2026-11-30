@@ -912,22 +912,47 @@ def add_hands(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
     return out
 
 
+def crease_normals(points, faces, deg=60.0):
+    """Per-corner normals (len(faces), 3, 3), smooth across edges < `deg` and crisp across sharp creases."""
+    tri = points[faces]
+    area_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    unit_n = area_n / np.maximum(np.linalg.norm(area_n, axis=1, keepdims=True), 1e-20)
+    cos_thr = float(np.cos(np.radians(deg)))
+    flat_v = faces.ravel()
+    order = np.argsort(flat_v, kind='stable')
+    sorted_v = flat_v[order]
+    splits = np.flatnonzero(np.diff(sorted_v)) + 1
+    starts = np.r_[0, splits]
+    ends = np.r_[splits, len(sorted_v)]
+    corner_n = np.empty((len(faces) * 3, 3), dtype='f8')
+    face_of_corner = np.repeat(np.arange(len(faces)), 3)
+    for s, e in zip(starts, ends):
+        c_idx = order[s:e]
+        f_idx = face_of_corner[c_idx]
+        u = unit_n[f_idx]
+        acc = ((u @ u.T) >= cos_thr) @ area_n[f_idx]
+        corner_n[c_idx] = acc / np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-20)
+    return corner_n.reshape(len(faces), 3, 3)
+
+
 def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=print):
-    """Replace BoneHub's single merged `cranium-and-maxilla` mesh with Z-Anatomy's 21 separated
-    neurocranium and viscerocranium bones, deformed by one smooth suture-preserving ThinPlate map
-    onto BoneHub's female cranium and maxilla."""
+    """Build the female skull from Z-Anatomy's 21 cranial/facial bones + Mandible + 28 individual teeth,
+    all deformed through the exact same smooth ThinPlate map onto BoneHub's female cranium (preserving
+    centric dental occlusion, closed mandible, intact sutures without simplification, and 60° smooth normals)."""
     if not bonehub or 'cranium-and-maxilla' not in bonehub:
         return
     bh_pts = bonehub['cranium-and-maxilla'][1]
-    skull_rows = [r for r in male_rows if r['category'] == 'bone' and r['english'].lower() in SKULL]
+    skull_rows = [r for r in male_rows if r['category'] == 'bone' and (r['english'].lower() in SKULL or r['id'] == 'mandible')]
+    tooth_rows = [r for r in male_rows if r['category'] == 'tooth' and r.get('count')]
     if not skull_rows:
         return
+    all_rows = skull_rows + tooth_rows
     meshes = {r['id']: weld(mpos[r['start']:r['start'] + r['count']], np.arange(r['count']).reshape(-1, 3))
-              for r in skull_rows}
-    m_all = np.unique(np.concatenate([p for p, _ in meshes.values()]), axis=0)
-    init = (1.0, np.eye(3), bh_pts.mean(0) - m_all.mean(0))
-    sim, med0, _ = icp(_sample(m_all, 5000), _sample(bh_pts, 8000), init, steps=60)
-    moved0 = apply(sim, m_all)
+              for r in all_rows}
+    m_cranium = np.unique(np.concatenate([meshes[r['id']][0] for r in skull_rows if r['id'] != 'mandible']), axis=0)
+    init = (1.0, np.eye(3), bh_pts.mean(0) - m_cranium.mean(0))
+    sim, med0, _ = icp(_sample(m_cranium, 5000), _sample(bh_pts, 8000), init, steps=60)
+    moved0 = apply(sim, m_cranium)
     _, labels = kmeans2(moved0, 28, minit='++', seed=7)
     bh_tree = cKDTree(bh_pts)
     src_l, dst_l = [], []
@@ -946,11 +971,13 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
             dst_l.append(pts_d)
     tps = ThinPlate(np.concatenate(src_l), np.concatenate(dst_l),
                     np.full(sum(len(x) for x in src_l), 2.5e-3)) if src_l else (lambda x: x)
-    emitted = []
+    emitted_bones = []
+    emitted_upper_teeth, emitted_lower_teeth = [], []
     residuals = []
-    for r in skull_rows:
+    for r in all_rows:
         side = SIDE.get(r.get('side'))
-        record = terminology.record(r['english'], 'bone', side, source=ZA, raw='Z-Anatomy ' + r['id'])
+        cat = r['category']
+        record = terminology.record(r['english'], cat, side, source=ZA, raw='Z-Anatomy ' + r['id'])
         record['name'] = r['name']
         if r.get('latin'):
             record['latin'] = r['latin']
@@ -958,22 +985,79 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
             record['descriptionId'] = r['id']
         points, faces = meshes[r['id']]
         warped = tps(apply(sim, points))
-        residuals.append(float(np.median(bh_tree.query(warped)[0])))
-        target = len(faces) if len(faces) < 450 else max(450, int(len(faces) * .78))
-        warped, faces = _simplify(warped, faces, target)
-        if writer.emit(record, warped, faces):
-            emitted.append(record)
-    if emitted:
-        mandibles = [row for row in writer.rows if row.get('category') == 'bone' and row.get('english') == 'Mandible']
+        if cat == 'bone' and r['id'] != 'mandible':
+            residuals.append(float(np.median(bh_tree.query(warped)[0])))
+        nrm = crease_normals(warped, faces, 60.0)
+        if writer.emit(record, warped, faces, nrm):
+            if cat == 'bone':
+                emitted_bones.append(record)
+            elif 'upper' in r['english'].lower():
+                emitted_upper_teeth.append(record)
+            else:
+                emitted_lower_teeth.append(record)
+    if emitted_bones:
         grp = terminology.record('Cranium and maxilla', 'bone', None, source=ZA, raw='Z-Anatomy skull')
         grp['name'] = 'Craniu'
         grp['latin'] = 'Cranium'
         for alias in ('Cranium', 'Skull', 'Craniu și maxilă'):
             if alias.lower() not in {a.lower() for a in grp['aliases']}:
                 grp['aliases'].append(alias)
-        writer.group(grp, emitted + mandibles)
-    log(f'Skull: {len(emitted)} Z-Anatomy cranial/facial bones fitted to BoneHub cranium '
-        f'(similarity {med0 * 1000:.1f} mm -> TPS median {np.median(residuals) * 1000:.1f} mm)')
+        writer.group(grp, emitted_bones)
+    if emitted_upper_teeth:
+        ug = terminology.record('Upper teeth', 'tooth', None, source=ZA, raw='Z-Anatomy upper-teeth')
+        writer.group(ug, emitted_upper_teeth)
+    if emitted_lower_teeth:
+        lg = terminology.record('Lower teeth', 'tooth', None, source=ZA, raw='Z-Anatomy lower-teeth')
+        writer.group(lg, emitted_lower_teeth)
+    if emitted_upper_teeth and emitted_lower_teeth:
+        tg = terminology.record('Tooth row', 'tooth', None, source=ZA, raw='Z-Anatomy tooth-row')
+        writer.group(tg, emitted_upper_teeth + emitted_lower_teeth)
+    log(f'Skull: {len(emitted_bones)} bones + {len(emitted_upper_teeth) + len(emitted_lower_teeth)} teeth '
+        f'fitted to BoneHub cranium (similarity {med0 * 1000:.1f} mm -> TPS median {np.median(residuals) * 1000:.1f} mm)')
+
+
+def add_feet(writer, terminology, bonehub, male_rows, mpos, descriptions, log=print):
+    """Emit Z-Anatomy's 28 individual foot phalanges (14 per foot) fitted onto BoneHub's metatarsals and toes."""
+    out = {}
+    for side, title in (('l', 'stânga'), ('r', 'dreapta')):
+        rows = {r['english']: r for r in male_rows if r['category'] == 'bone' and r.get('side') == title
+                and re.search(r'metatarsal bone$|finger of foot$', r['english'].lower())}
+        male = {n: weld(mpos[r['start']:r['start'] + r['count']], np.arange(r['count']).reshape(-1, 3))
+                for n, r in rows.items()}
+        pts_map = {n: p for n, (p, _) in male.items()}
+        fits = {}
+        for d in range(1, 6):
+            o = ORDINALS[d - 1]
+            mt_m = pts_map[f'{o.capitalize()} metatarsal bone']
+            mt_f = bonehub[f'{o}-metatarsal-bone-{side}'][1]
+            ph_names = ([f'Proximal phalanx of {o} finger of foot']
+                        + ([f'Middle phalanx of {o} finger of foot'] if d > 1 else [])
+                        + [f'Distal phalanx of {o} finger of foot'])
+            ph_m_all = np.concatenate([pts_map[n] for n in ph_names])
+            ph_f = bonehub[f'foot-phalanges-{d}-{side}'][1]
+            t_mt, _, _ = icp(mt_m, mt_f, (1.0, np.eye(3), mt_f.mean(0) - mt_m.mean(0)), steps=40)
+            t_ph, _, _ = icp(ph_m_all, ph_f, axis_init(ph_m_all, ph_f, t_mt), steps=50, scale_range=(.75, 1.3))
+            axis = principal_axis(ph_f)
+            if (ph_f.mean(0) - mt_f.mean(0)) @ axis < 0:
+                axis = -axis
+            gap = cKDTree(mt_f).query(apply(t_ph, pts_map[ph_names[0]]))[0].min()
+            t_ph = compose((1.0, np.eye(3), axis * (.0015 - gap)), t_ph)
+            for n in ph_names:
+                fits[n] = t_ph
+        keep_inside(fits, pts_map, writer.skin_surface, margin=.0006, limit=.004)
+        for name, transform in fits.items():
+            r = rows[name]
+            record = terminology.record(name, 'bone', side, source=ZA, raw='Z-Anatomy ' + r['id'])
+            record['name'] = r['name']
+            if r.get('latin'):
+                record['latin'] = r['latin']
+            if r['id'] in descriptions and record['id'] != r['id']:
+                record['descriptionId'] = r['id']
+            points, faces = male[name]
+            writer.emit(record, apply(transform, points), faces)
+            out[bone_key(name, title)] = transform
+    log('Feet: 28 individual Z-Anatomy foot phalanges fitted onto BoneHub toes')
+    return out
 
 
 # --------------------------------------------------------------------------- bone registration
@@ -1437,7 +1521,7 @@ CNS = re.compile(r'gyr|lobule|vermis|pons|midbrain|medulla oblongata|corpus call
                  r'interpeduncular|lat_fis|white matter of spinal cord|spinal dura|hippocamp|cerebell|cerebr|'
                  r'^brain|optic nerve')
 RESPIRATORY_SKIP = re.compile(r'bronch|lobe of|lung|trachea|epiglottis')
-DIGESTIVE_KEEP = {'oesophagus', 'stomach', 'oropharynx', 'laryngopharynx', 'uvula of palate',
+DIGESTIVE_KEEP = {'oesophagus', 'stomach', 'oropharynx', 'laryngopharynx', 'uvula of palate', 'gingiva',
                   'accessory parotid gland', 'parotid duct', 'submandibular duct'}
 ENDOCRINE_KEEP = {'thyroid gland', 'inferior parathyroid gland', 'superior parathyroid gland', 'suprarenal gland',
                   'adenohypophysis', 'neurohypophysis'}
@@ -1497,7 +1581,7 @@ def add_bonehub(writer, terminology, directory, log=print):
         return None
     meshes = bonehub_meshes(directory, log)
     for key, (row, points, faces) in meshes.items():
-        if HAND_BONEHUB.search(key) or key == 'cranium-and-maxilla':
+        if HAND_BONEHUB.search(key) or key in ('cranium-and-maxilla', 'mandible') or key.startswith('foot-phalanges-'):
             continue
         side = {'stânga': 'l', 'dreapta': 'r'}.get(row.get('side'))
         record = terminology.record(row['english'], 'bone', side, source=BONEHUB, raw=row['sourceObject'])
@@ -1524,9 +1608,10 @@ def fill(writer, terminology, sources, source_dir, log=print, metrics_file=None)
     mpos = np.fromfile(ROOT / 'assets/positions.bin', dtype='<f4').reshape(-1, 3).astype('f8')
     male_rows = [r for r in male_catalog['structures'] if r.get('count')]
     bonehub = add_bonehub(writer, terminology, SURSE / 'bonehub-female/registered', log)
-    # Skull & hands: Z-Anatomy separated bones fitted onto BoneHub's female cranium and hands.
+    # Skull, teeth, hands & foot phalanges: Z-Anatomy separated structures fitted onto BoneHub & HRA landmarks.
     if bonehub:
         add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log)
+        add_feet(writer, terminology, bonehub, male_rows, mpos, descriptions, log)
     hand_fits = add_hands(writer, terminology, bonehub, male_rows, mpos, descriptions, log) if bonehub else {}
     sources[ZA] = ZA_SOURCE
     female_rows, fpos = _female_geometry(writer)

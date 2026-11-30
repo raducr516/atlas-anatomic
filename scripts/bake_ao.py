@@ -119,7 +119,7 @@ def main(folder):
     # Multi-part modelled hollow/solid organs (Uterus, Urinary bladder) have internal flat partition caps
     # where adjacent parts meet back-to-back. Exclude those internal partition triangles from ray occlusion
     # and trace self-AO against the whole organ shell so no dark seam appears along the part boundaries.
-    SEAMLESS_ORGANS = {'Uterus', 'Urinary bladder'}
+    SEAMLESS_ORGANS = {'Uterus', 'Urinary bladder', 'Sternum'}
     internal_tri = np.zeros(len(triangles), bool)
     organ_groups = {}
     for org in SEAMLESS_ORGANS:

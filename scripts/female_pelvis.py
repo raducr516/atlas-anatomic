@@ -517,9 +517,11 @@ class Pelvis:
         S = self.uterus.length
         c = s / CM
         lat = P[:, 0] - self.xu
-        # lateral (a) and antero-posterior (b) semi-axes along the axis (cm): pear shape
-        a = (1.08 + .06 * window(c, .3, 1.2, 1.9, 2.7) + 1.3 * smoothstep(2.4, 6.8, c) ** 1.35)
-        bb = .86 + .04 * window(c, .3, 1.2, 1.9, 2.7) + .62 * smoothstep(2.6, 6.6, c) ** 1.2
+        # lateral (a) and antero-posterior (bb) semi-axes along the axis (cm): pear shape with distinct isthmus waist
+        cervix_bulge = .12 * window(c, .25, .95, 1.85, 2.55)
+        isthmus_waist = -.13 * window(c, 2.35, 2.75, 3.35, 3.85)
+        a = (1.06 + cervix_bulge + .5 * isthmus_waist + 1.34 * smoothstep(2.6, 6.7, c) ** 1.3)
+        bb = (.92 + cervix_bulge + isthmus_waist + .48 * smoothstep(3.0, 6.4, c) ** 1.15)
         # ends: rounded portio below, broad convex fundus above
         cap = np.where(over < 0, .85, 1.05)
         a, bb = a * CM, bb * CM
@@ -528,8 +530,8 @@ class Pelvis:
         a = a * (1 - .12 * top ** 2)
         e = np.sqrt((lat / a) ** 2 + (n / bb) ** 2 + (over / (cap * CM)) ** 2)
         f = (e - 1) * np.minimum(a, bb)
-        # anterior surface flatter than posterior (the body is flattened, more convex behind)
-        f += .08 * CM * np.tanh(n / (.8 * CM)) * smoothstep(3.0 * CM, 4.0 * CM, s)
+        # anterior (vesical) surface flatter, posterior-superior (intestinal) surface convex piriform dome
+        f += .18 * CM * np.tanh(n / (.75 * CM)) * smoothstep(2.9 * CM, 4.4 * CM, s)
         # external os: a small transverse dimple at the tip of the portio
         if True:
             d = P - self.os
@@ -930,12 +932,12 @@ class Pelvis:
         internal = project(neck[None] + np.array([[0, .35, -.05]]) * CM)[0][0]
         self.add('Trigone of urinary bladder', 'organ',
                  *plate([internal, orifices['r'], orifices['l']], project, .07 * CM), organ='Urinary bladder')
-        # median umbilical ligament (obliterated urachus): apex -> umbilicus along the abdominal wall
-        path = [self.apex - np.array([0, .3, .3]) * CM, self.P(4.2, -.6), self.P(8.0, 2.75), self.P(12.0, 4.75),
+        # median umbilical ligament (obliterated urachus): slender fibrous cord from apex -> umbilicus (system: connective)
+        path = [self.apex - np.array([0, .2, .2]) * CM, self.P(4.2, -.6), self.P(8.0, 2.75), self.P(12.0, 4.75),
                 self.P(16.4, 6.0)]
-        self.add('Median umbilical ligament', 'organ',
-                 *cord(path, lambda s: .3 - .14 * smoothstep(0, .25, s), [1, 0, 0], ends=(.2, .5)),
-                 organ='Urinary bladder')
+        self.add('Median umbilical ligament', 'ligament',
+                 *cord(path, lambda s: .16 - .06 * smoothstep(0, .3, s), [1, 0, 0], ends=(.2, .5)),
+                 organ='Ligaments of uterus and ovaries')
 
     # ------------------------------------------------------------ anal canal, sphincter, levator ani
     def build_perineum(self):

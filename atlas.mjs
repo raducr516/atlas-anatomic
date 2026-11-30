@@ -25,7 +25,9 @@ const state = {
   hidden: new Set(),
   ghosted: new Set(),
   peekingHidden: false,
-  showAttachments: true,
+  attachmentMode: false,
+  attachmentBones: new Set(),
+  preAttachment: null,
   activeLandmark: null,
   section: 'off',
   positions: new Map(Object.keys(sectionModes).map((mode) => [mode, 50])),
@@ -37,7 +39,7 @@ const state = {
 };
 const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const FEMALE_ASSET_VERSION = 'vhf-4';
+const FEMALE_ASSET_VERSION = 'vhf-5';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
@@ -94,6 +96,8 @@ function snapshotState() {
     hidden: new Set(state.hidden),
     ghosted: new Set(state.ghosted),
     peekingHidden: state.peekingHidden,
+    attachmentMode: state.attachmentMode,
+    attachmentBones: new Set(state.attachmentBones),
   };
 }
 
@@ -113,6 +117,9 @@ function undo() {
   state.hidden = prev.hidden;
   state.ghosted = prev.ghosted;
   state.peekingHidden = prev.peekingHidden;
+  state.attachmentMode = Boolean(prev.attachmentMode);
+  state.attachmentBones = new Set(prev.attachmentBones || []);
+  state.preAttachment = null;
   state.activeLandmark = null;
   applyGeometry();
   renderCatalog(false);
@@ -677,14 +684,55 @@ function appendResults() {
   $('moreButton').hidden = renderedCount >= matches.length;
 }
 
+function exitAttachmentMode(restoreScene = false) {
+  if (!state.attachmentMode) return;
+  const prev = state.preAttachment;
+  state.attachmentMode = false;
+  state.attachmentBones.clear();
+  state.preAttachment = null;
+  if (restoreScene && prev) {
+    state.systems = prev.systems;
+    state.region = prev.region;
+    $('regionSelect').value = prev.region;
+    state.isolated = prev.isolated;
+    state.hidden = prev.hidden;
+    state.ghosted = prev.ghosted;
+    state.peekingHidden = prev.peekingHidden;
+  }
+}
+
 function applyGeometry() {
-  const rows = visibleStructures(catalog.structures, state.systems, state.region, state.isolated, state.hidden, state.peekingHidden);
+  let rows = visibleStructures(catalog.structures, state.systems, state.region, state.isolated, state.hidden, state.peekingHidden);
+  const selEntry = rowById.get(state.selected);
+  if (state.attachmentMode && selEntry?.category === 'muscle') {
+    const selIds = new Set(physicalIds(selEntry));
+    const rowSet = new Set(rows.map((r) => r.id));
+    if (state.isolated === null) {
+      rows = rows.filter((r) => r.category !== 'muscle' || selIds.has(r.id));
+    }
+    for (const bid of state.attachmentBones) {
+      const bRow = rowById.get(bid);
+      if (bRow && bRow.count > 0 && !rowSet.has(bid)) {
+        rows.push(bRow);
+        rowSet.add(bid);
+      }
+    }
+    for (const pid of selIds) {
+      const mRow = rowById.get(pid);
+      if (mRow && !rowSet.has(pid)) rows.push(mRow);
+    }
+  } else if (state.attachmentMode) {
+    exitAttachmentMode(false);
+  }
   visible = new Set(rows.map((row) => row.id));
   effectiveGhosted = new Set(state.ghosted);
   if (state.peekingHidden) {
     for (const id of state.hidden) effectiveGhosted.add(id);
   }
-  if (state.isolated === null && !isVisible(rowById.get(state.selected))) state.selected = null;
+  if (state.attachmentMode && selEntry?.category === 'muscle') {
+    for (const pid of physicalIds(selEntry)) effectiveGhosted.add(pid);
+  }
+  if (state.isolated === null && !isVisible(selEntry)) state.selected = null;
   viewer.setVisible(rows, effectiveGhosted);
   isolatedBounds = state.isolated === null ? null : viewer.boundsFor(state.isolated);
   if (state.section !== 'off') updateSection();
@@ -708,6 +756,9 @@ function isVisible(entry) {
 function select(id, fromCatalog = false) {
   const entry = rowById.get(id);
   state.activeLandmark = null;
+  if (state.attachmentMode && id !== state.selected) {
+    exitAttachmentMode(true);
+  }
   if (!entry) {
     if (state.isolated === null) state.selected = null;
     updateSelection();
@@ -767,35 +818,206 @@ function describe(entry) {
   return descriptions.items?.[entry.descriptionId || entry.id] || descriptions.byEnglish?.[entry.english] || null;
 }
 
-// Compute bone landmark attachment patch by finding same-side muscles/ligaments mentioning that landmark.
-function landmarkPatchForBone(boneEntry, landmarkPhrase) {
-  const normPhrase = normalize(landmarkPhrase).replace(/\b(al|a|ai|ale|si|cu|de|pe|la)\b/g, ' ').trim();
-  const tokens = normPhrase.split(/\s+/).filter((w) => w.length >= 4);
-  if (!tokens.length) return null;
-  const origChunks = [], insChunks = [];
+const muscleAttachmentCache = new Map();
+const boneLandmarkCache = new Map();
+let indexedMuscles = null;
+
+function cachedMuscleAttachments(entry, info) {
+  if (!entry || entry.category !== 'muscle') return null;
+  if (muscleAttachmentCache.has(entry.id)) return muscleAttachmentCache.get(entry.id);
+  const res = computeMuscleAttachments(positionsArray, catalog.structures, entry, info);
+  muscleAttachmentCache.set(entry.id, res);
+  return res;
+}
+
+function getMuscleTextIndex() {
+  if (indexedMuscles) return indexedMuscles;
+  indexedMuscles = [];
   for (const m of catalog.structures) {
     if (m.category !== 'muscle' || m.count <= 0) continue;
-    if (boneEntry.side && m.side && m.side !== boneEntry.side) continue;
     const mInfo = describe(m);
     if (!mInfo?.details) continue;
     const oText = normalize(mInfo.details.origine || '');
     const iText = normalize(mInfo.details.insertie || '');
-    const hitO = tokens.every((t) => oText.includes(t.slice(0, Math.max(4, t.length - 2))));
-    const hitI = tokens.every((t) => iText.includes(t.slice(0, Math.max(4, t.length - 2))));
-    if (!hitO && !hitI) continue;
-    const att = computeMuscleAttachments(positionsArray, [boneEntry, m], m, mInfo);
-    if (hitO && att?.origin?.length) origChunks.push(att.origin);
-    if (hitI && att?.insertion?.length) insChunks.push(att.insertion);
+    if (oText || iText) indexedMuscles.push({ m, mInfo, oText, iText });
   }
-  if (!origChunks.length && !insChunks.length) return null;
-  const concat = (arrs) => {
-    const total = arrs.reduce((s, a) => s + a.length, 0);
-    const out = new Float32Array(total);
-    let off = 0;
-    for (const a of arrs) { out.set(a, off); off += a.length; }
-    return out;
-  };
-  return { origin: concat(origChunks), insertion: concat(insChunks) };
+  return indexedMuscles;
+}
+
+function restrictPatchRadius(coords, maxRadius = 0.020) {
+  const triCount = Math.floor(coords.length / 9);
+  if (triCount === 0) return { array: new Float32Array(0), voxels: new Set() };
+  const cx = new Float32Array(triCount);
+  const cy = new Float32Array(triCount);
+  const cz = new Float32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    const b = t * 9;
+    cx[t] = (coords[b] + coords[b + 3] + coords[b + 6]) / 3;
+    cy[t] = (coords[b + 1] + coords[b + 4] + coords[b + 7]) / 3;
+    cz[t] = (coords[b + 2] + coords[b + 5] + coords[b + 8]) / 3;
+  }
+  // Find densest cluster center (medoid within maxRadius) so multi-site attachments focus on the core landmark
+  const r2 = maxRadius * maxRadius;
+  const stride = Math.max(1, Math.floor(triCount / 80));
+  let bestIdx = 0, bestHits = -1;
+  for (let i = 0; i < triCount; i += stride) {
+    let hits = 0;
+    for (let j = 0; j < triCount; j += stride) {
+      const dx = cx[i] - cx[j], dy = cy[i] - cy[j], dz = cz[i] - cz[j];
+      if (dx * dx + dy * dy + dz * dz <= r2) hits++;
+    }
+    if (hits > bestHits) { bestHits = hits; bestIdx = i; }
+  }
+  const mx = cx[bestIdx], my = cy[bestIdx], mz = cz[bestIdx];
+  const kept = [];
+  const voxels = new Set();
+  const VCELL = 0.005;
+  for (let t = 0; t < triCount; t++) {
+    const dx = cx[t] - mx, dy = cy[t] - my, dz = cz[t] - mz;
+    if (dx * dx + dy * dy + dz * dz > r2) continue;
+    const b = t * 9;
+    for (let k = 0; k < 9; k++) kept.push(coords[b + k]);
+    voxels.add(`${Math.floor(cx[t] / VCELL)},${Math.floor(cy[t] / VCELL)},${Math.floor(cz[t] / VCELL)}`);
+  }
+  return { array: new Float32Array(kept), voxels };
+}
+
+// Compute & cache restricted, disambiguated bone landmarks (drops pairs overlapping > 70%).
+function getBoneLandmarks(boneEntry, textVal) {
+  const key = boneEntry.id;
+  if (boneLandmarkCache.has(key)) return boneLandmarkCache.get(key);
+  const items = textVal.split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+  const stopWords = new Set(['fata', 'marginea', 'marginile', 'procesul', 'procesele', 'partea', 'portiunea', 'unghiul']);
+  const muscles = getMuscleTextIndex();
+  const pairCache = new Map();
+
+  const resolved = items.map((item) => {
+    const direct = matchTerms?.(item, boneEntry.side, ['bone', 'cartilage', 'joint'])
+      .find((s) => s.id !== boneEntry.id) || null;
+    if (direct) return { item, direct, patch: null, voxels: null };
+
+    const normPhrase = normalize(item).replace(/\b(al|a|ai|ale|si|cu|de|pe|la|sau|cel|cea)\b/g, ' ').trim();
+    const rawTokens = normPhrase.split(/\s+/).filter((w) => w.length >= 4);
+    const specific = rawTokens.filter((w) => !stopWords.has(w));
+    if (!specific.length) return { item, direct: null, patch: null, voxels: null };
+
+    const origCoords = [], insCoords = [];
+    for (const { m, mInfo, oText, iText } of muscles) {
+      if (boneEntry.side && m.side && m.side !== boneEntry.side) continue;
+      if (!m.bounds || !boneEntry.bounds) continue;
+      if (m.bounds.max[0] + 0.025 < boneEntry.bounds.min[0] || m.bounds.min[0] - 0.025 > boneEntry.bounds.max[0] ||
+          m.bounds.max[1] + 0.025 < boneEntry.bounds.min[1] || m.bounds.min[1] - 0.025 > boneEntry.bounds.max[1] ||
+          m.bounds.max[2] + 0.025 < boneEntry.bounds.min[2] || m.bounds.min[2] - 0.025 > boneEntry.bounds.max[2]) continue;
+      const hitO = rawTokens.every((t) => oText.includes(t.slice(0, Math.max(4, t.length - 2))));
+      const hitI = rawTokens.every((t) => iText.includes(t.slice(0, Math.max(4, t.length - 2))));
+      if (!hitO && !hitI) continue;
+      let att = pairCache.get(m.id);
+      if (att === undefined) {
+        att = computeMuscleAttachments(positionsArray, [boneEntry, m], m, mInfo);
+        pairCache.set(m.id, att);
+      }
+      if (hitO && att?.origin?.length) for (let k = 0; k < att.origin.length; k++) origCoords.push(att.origin[k]);
+      if (hitI && att?.insertion?.length) for (let k = 0; k < att.insertion.length; k++) insCoords.push(att.insertion[k]);
+    }
+    if (!origCoords.length && !insCoords.length) return { item, direct: null, patch: null, voxels: null };
+    const combined = origCoords.concat(insCoords);
+    const restricted = restrictPatchRadius(combined, 0.020);
+    if (!restricted.array.length || restricted.voxels.size === 0) return { item, direct: null, patch: null, voxels: null };
+    return {
+      item,
+      direct: null,
+      patch: { origin: new Float32Array(0), insertion: restricted.array },
+      voxels: restricted.voxels,
+    };
+  });
+
+  // Suppress landmarks on the same bone whose 3D zones overlap > 70%
+  const ambiguous = new Set();
+  for (let i = 0; i < resolved.length; i++) {
+    const a = resolved[i];
+    if (!a.voxels) continue;
+    for (let j = i + 1; j < resolved.length; j++) {
+      const b = resolved[j];
+      if (!b.voxels) continue;
+      let shared = 0;
+      const smaller = a.voxels.size <= b.voxels.size ? a.voxels : b.voxels;
+      const larger = smaller === a.voxels ? b.voxels : a.voxels;
+      for (const vx of smaller) if (larger.has(vx)) shared++;
+      if (shared / Math.max(1, smaller.size) > 0.70) {
+        ambiguous.add(i);
+        ambiguous.add(j);
+      }
+    }
+  }
+  for (const idx of ambiguous) {
+    resolved[idx].patch = null;
+    resolved[idx].voxels = null;
+  }
+  boneLandmarkCache.set(key, resolved);
+  return resolved;
+}
+
+function frameMuscleAttachments(entry, attachments) {
+  const box = new THREE.Box3();
+  for (const pid of physicalIds(entry)) {
+    const b = viewer.boundsFor(pid);
+    if (b) box.union(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)));
+  }
+  let px = 0, py = 0, pz = 0, pn = 0;
+  for (const arr of [attachments.origin, attachments.insertion]) {
+    for (let i = 0; i < arr.length; i += 3) {
+      const x = arr[i], y = arr[i + 1], z = arr[i + 2];
+      box.expandByPoint(new THREE.Vector3(x, y, z));
+      px += x; py += y; pz += z; pn++;
+    }
+  }
+  let bx = 0, by = 0, bz = 0, bn = 0;
+  for (const bid of attachments.boneIds) {
+    const b = viewer.boundsFor(bid);
+    if (b) {
+      bx += (b.min[0] + b.max[0]) * 0.5;
+      by += (b.min[1] + b.max[1]) * 0.5;
+      bz += (b.min[2] + b.max[2]) * 0.5;
+      bn++;
+    }
+  }
+  let dir = viewer.getDirection().clone();
+  if (pn > 0 && bn > 0) {
+    const ox = px / pn - bx / bn;
+    const oy = py / pn - by / bn;
+    const oz = pz / pn - bz / bn;
+    const cand = new THREE.Vector3(
+      ox * 0.85,
+      THREE.MathUtils.clamp(oy * 0.25, -0.22, 0.22),
+      Math.abs(oz) < 0.008 ? (dir.z >= 0 ? 0.55 : -0.55) : oz,
+    );
+    if (cand.lengthSq() > 1e-5) dir = cand.normalize();
+  }
+  if (!box.isEmpty()) void viewer.frame(box, { direction: dir, duration: 480, padding: 0.28 });
+}
+
+function toggleAttachmentMode(entry, attachments) {
+  if (!entry || !attachments) return;
+  if (state.attachmentMode) {
+    pushUndo();
+    exitAttachmentMode(true);
+    applyGeometry();
+    renderCatalog(false);
+    showToast('Vizualizare normală restabilită');
+    return;
+  }
+  pushUndo();
+  state.preAttachment = snapshotState();
+  state.attachmentMode = true;
+  state.attachmentBones = new Set(attachments.boneIds);
+  if (state.isolated === null && catalog.systems.skeletal?.levels) {
+    state.systems.skeletal.on = true;
+    state.systems.skeletal.level = catalog.systems.skeletal.levels;
+  }
+  applyGeometry();
+  renderCatalog(false);
+  frameMuscleAttachments(entry, attachments);
+  showToast(`${structureName(entry)} · origine (roșu) și inserție (albastru) pe os`);
 }
 
 function renderInfo(entry, branches = [], attachments = null) {
@@ -837,22 +1059,24 @@ function renderInfo(entry, branches = [], attachments = null) {
   if (entry.category === 'muscle' && attachments) {
     const attBtn = element('button', 'info-chip');
     attBtn.type = 'button';
-    attBtn.setAttribute('aria-pressed', String(state.showAttachments));
+    attBtn.setAttribute('aria-pressed', String(state.attachmentMode));
+    attBtn.title = state.attachmentMode
+      ? 'Revino la scena anterioară'
+      : 'Estompează mușchiul și evidențiază pe os zonele de origine și inserție';
     attBtn.append(
       span('', 'att-swatch att-orig'),
       span('', 'att-swatch att-ins'),
       span('Origine / inserție pe os'),
     );
-    attBtn.addEventListener('click', () => {
-      state.showAttachments = !state.showAttachments;
-      if (state.showAttachments && !state.systems.skeletal.on && state.isolated === null) {
-        state.systems.skeletal.on = true;
-        applyGeometry();
-      } else {
-        updateSelection();
-      }
-    });
-    tools.append(attBtn);
+    attBtn.addEventListener('click', () => toggleAttachmentMode(entry, attachments));
+    const legend = element('span', 'att-legend');
+    legend.append(
+      span('', 'att-swatch att-orig'),
+      document.createTextNode('origine · '),
+      span('', 'att-swatch att-ins'),
+      document.createTextNode('inserție'),
+    );
+    tools.append(attBtn, legend);
   }
 
   if (branches.length > 0) {
@@ -902,17 +1126,14 @@ function renderInfo(entry, branches = [], attachments = null) {
       const dd = element('dd', '');
 
       if (key === 'repere' && entry.category === 'bone') {
-        const items = textVal.split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+        const resolved = getBoneLandmarks(entry, textVal);
         const wrap = element('div', 'detail-links');
-        for (const item of items) {
-          const direct = matchTerms?.(item, entry.side, ['bone', 'cartilage', 'joint'])
-            .find((s) => s.id !== entry.id);
-          const patch = !direct ? landmarkPatchForBone(entry, item) : null;
+        for (const { item, direct, patch } of resolved) {
           if (direct || patch) {
             const chip = element('button', 'landmark-chip is-interactive', item);
             chip.type = 'button';
             if (state.activeLandmark === item) chip.classList.add('is-active');
-            chip.title = direct ? 'Selectează structura în atlas' : 'Evidențiază zona de inserție musculară pe os';
+            chip.title = direct ? 'Selectează structura în atlas' : 'Evidențiază zona reperului pe os';
             chip.addEventListener('click', () => {
               if (direct) {
                 select(direct.id, true);
@@ -922,7 +1143,7 @@ function renderInfo(entry, branches = [], attachments = null) {
                 for (const b of wrap.querySelectorAll('.landmark-chip')) {
                   b.classList.toggle('is-active', b === chip && state.activeLandmark !== null);
                 }
-                if (state.activeLandmark) showToast(item + ' · zonă de inserție evidențiată pe os');
+                if (state.activeLandmark) showToast(item + ' · reper evidențiat pe os');
               }
             });
             wrap.append(chip);
@@ -985,11 +1206,12 @@ function updateSelection() {
   const info = entry ? describe(entry) : null;
   const branches = entry ? findBranches(positionsArray, catalog.structures, entry, info) : [];
   const attachments = entry?.category === 'muscle'
-    ? computeMuscleAttachments(positionsArray, catalog.structures, entry, info)
+    ? cachedMuscleAttachments(entry, info)
     : null;
 
   renderInfo(entry, branches, attachments);
-  $('selectionBar').hidden = !entry;
+  const selBar = $('selectionBar');
+  selBar.hidden = !entry;
   $('gestureHint').hidden = Boolean(entry);
   if (entry) {
     $('selectionName').textContent = structureTitle(entry);
@@ -997,15 +1219,16 @@ function updateSelection() {
       [categoryTitle(entry), entry.latin !== structureName(entry) ? entry.latin : null].filter(Boolean).join(' · ');
     $('selectionDot').style.setProperty('--category', colorFor(entry));
     $('isolateButton').textContent = state.isolated === null ? 'Izolează' : 'Ansamblu';
-    $('isolateButton').title = state.isolated === null ? 'Izolează structura selectată' : 'Reafișează ansamblul';
+    $('isolateButton').title = state.isolated === null ? 'Izolează structura selectată (I)' : 'Reafișează ansamblul (I)';
     const hiddenNow = isHiddenEntry(entry);
     $('hideButtonLabel').textContent = hiddenNow ? 'Reafișează' : 'Ascunde';
     $('hideButton').querySelector('use').setAttribute('href', hiddenNow ? '#icon-eye' : '#icon-eye-off');
-    $('ghostButton').setAttribute('aria-pressed', String(isGhostedEntry(entry)));
+    $('ghostButton').setAttribute('aria-pressed', String(effectiveGhosted.has(entry.id) || isGhostedEntry(entry)));
+    $('stage').style.setProperty('--selection-bar-h', (selBar.offsetHeight || 60) + 'px');
   }
   viewer.setSelection(state.selected, state.isolated !== null, branches);
   if (!state.activeLandmark) {
-    viewer.setAttachments(entry?.category === 'muscle' && state.showAttachments ? attachments : null);
+    viewer.setAttachments(entry?.category === 'muscle' && (state.attachmentMode || effectiveGhosted.has(entry.id)) ? attachments : null);
   }
 }
 
@@ -1068,6 +1291,7 @@ function resetAtlas() {
   state.hidden.clear();
   state.ghosted.clear();
   state.peekingHidden = false;
+  exitAttachmentMode(false);
   state.activeLandmark = null;
   state.section = 'off';
   state.slice = false;
@@ -1348,6 +1572,10 @@ async function start() {
     const edge = () => bar.classList.toggle('at-end', bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - 4);
     bar.addEventListener('scroll', edge, { passive: true });
     new ResizeObserver(edge).observe(bar);
+    const selBar = $('selectionBar');
+    new ResizeObserver(() => {
+      if (!selBar.hidden) $('stage').style.setProperty('--selection-bar-h', selBar.offsetHeight + 'px');
+    }).observe(selBar);
     addControls();
     resetAtlas();
   } catch (error) {

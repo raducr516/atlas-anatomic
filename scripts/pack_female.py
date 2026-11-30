@@ -334,14 +334,18 @@ class Writer:
         faces, area_normals = faces[valid], area_normals[valid]
         if normals is not None and len(normals) == len(points):
             vertex_normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-20)
+            corner_normals = vertex_normals[faces]
+        elif normals is not None and normals.shape == (len(faces), 3, 3):
+            corner_normals = normals / np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-20)
         else:
             vertex_normals = np.zeros_like(points)
             for corner in range(3):
                 np.add.at(vertex_normals, faces[:, corner], area_normals)
             vertex_normals /= np.maximum(np.linalg.norm(vertex_normals, axis=1, keepdims=True), 1e-20)
+            corner_normals = vertex_normals[faces]
         coordinates = points[faces].astype('<f4').reshape(-1, 3)
         coordinates.tofile(self.positions)
-        np.rint(vertex_normals[faces] * 127).astype('i1').tofile(self.normals)
+        np.rint(corner_normals.reshape(-1, 3) * 127).astype('i1').tofile(self.normals)
         row.update(start=self.offset, count=len(coordinates))
         row.setdefault('depth', depth_for(category, row['english'], points, self.skin_tree))
         self.rows.append(row)
@@ -505,6 +509,60 @@ def add_pelvis(writer, terminology, pelvis):
             writer.group(row, members)
 
 
+def add_sternum_and_hip_groups(writer, hra, terminology):
+    """Split HRA's fused body+xiphoid sternum into `Body of sternum` + `Xiphoid process`, group `Sternum`,
+    and create selectable `Ilium`, `Ischium`, `Pubis` and `Hip bone` (`Os coxal`) assemblies on each side."""
+    from female_pelvis import split_closed
+    st_meshes = hra_meshes((hra,), {'VH_F_sternum'})
+    if 'VH_F_sternum' in st_meshes:
+        v, f = weld(*st_meshes['VH_F_sternum'])
+        v, f = simplify('bone', v, f)
+        y_cut = 0.426
+        parts = split_closed(v, f, [(lambda p: p[:, 1], y_cut)], lambda p: np.where(p[:, 1] < y_cut, 0, 1), 2)
+        st_rows = []
+        for row in writer.rows:
+            if row.get('id') == 'manubrium':
+                row['descriptionId'] = 'manubrium-of-sternum'
+                row['sourceOrgan'] = 'Sternum'
+                st_rows.append(row)
+        specs = (
+            ('Xiphoid process', 'xiphoid-process', parts[0]),
+            ('Body of sternum', 'body-of-sternum', parts[1]),
+        )
+        for english, desc_id, part in specs:
+            if part is None:
+                continue
+            rec = terminology.record(english, 'bone', None, source=HRA_110, raw='VH_F_' + slug(english))
+            rec['descriptionId'] = desc_id
+            rec['sourceOrgan'] = 'Sternum'
+            if writer.emit(rec, part[0], part[1], part[2]):
+                st_rows.append(rec)
+        if len(st_rows) >= 2:
+            grp = terminology.record('Sternum', 'bone', None, source=HRA_110, raw='VH_F_Sternum_group')
+            grp['sourceOrgan'] = 'Sternum'
+            writer.group(grp, st_rows)
+
+    # Hip bone (`Os coxal`) + Ilium, Ischium, Pubis assemblies per side
+    for side, side_title in (('l', 'stânga'), ('r', 'dreapta')):
+        hip_members = []
+        for sub_en in ('Ilium', 'Ischium', 'Pubis'):
+            sub_low = sub_en.lower()
+            parts = [r for r in writer.rows if r.get('count', 0) > 0 and r.get('category') == 'bone'
+                     and r.get('side') == side_title and sub_low in r.get('english', '').lower()]
+            hip_members.extend(parts)
+            if len(parts) >= 2:
+                sub_grp = terminology.record(sub_en, 'bone', side, source=HRA_110, raw=f'VH_F_{sub_low}_{side}')
+                writer.group(sub_grp, parts)
+        if len(hip_members) >= 2:
+            hip_grp = terminology.record('Hip bone', 'bone', side, source=HRA_110, raw=f'VH_F_hip_bone_{side}')
+            hip_grp['id'] = f'hip-bone-{side}'
+            hip_grp['descriptionId'] = f'hip-bone-{side}'
+            for alias in ('coxal', 'os coxal', 'osul coxal', 'os iliac', 'hip bone', 'os coxae'):
+                if alias.lower() not in {a.lower() for a in hip_grp['aliases']}:
+                    hip_grp['aliases'].append(alias)
+            writer.group(hip_grp, hip_members)
+
+
 def add_groups(writer, terminology, groups):
     for (source, raw), members in groups.items():
         key = re.sub('_[LR](?=_|$)', '', raw)
@@ -610,6 +668,7 @@ def main():
     )
     edits = {'VH_F_skin': lambda *_: vulva.skin, 'VH_F_rectum': pelvis.rectum_edit,
              'VH_F_sigmoid_colon': pelvis.sigmoid_edit,
+             'VH_F_mouth_floor': lambda V, F: (np.column_stack([V[:, 0], np.maximum(V[:, 1], 0.688), V[:, 2]]), F),
              'VH_F_left_uterine_artery': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_artery': pelvis.uterine_vessel_edit,
              'VH_F_left_uterine_vein': pelvis.uterine_vessel_edit, 'VH_F_right_uterine_vein': pelvis.uterine_vessel_edit,
              **{node: lumbar_edit for node in lumbar_nodes}}
@@ -620,10 +679,16 @@ def main():
         'VH_F_lumbar_vertebra_6',
         'VH_F_intervertebral_disk_of_fifth_lumbar_vertebra',
         'VH_F_nucleus_pulposus_of_intervertebral_disk_of_fifth_lumbar_vertebra',
+        'VH_F_set_of_upper_jaw_teeth',
+        'VH_F_set_of_lower_jaw_teeth',
+        'VH_F_gingiva_of_upper_jaw',
+        'VH_F_gingiva_of_lower_jaw',
+        'VH_F_sternum',
     }
     with (args.output / 'positions.bin').open('wb') as positions, (args.output / 'normals.bin').open('wb') as normals:
         writer = Writer(args.output / 'catalog.json', positions, normals, skin, skin_surface)
         add_hra(writer, hra, HRA_110, terminology, groups, replaced, edits)
+        add_sternum_and_hip_groups(writer, hra, terminology)
         add_vulva(writer, terminology, vulva)
         add_pelvis(writer, terminology, pelvis)
         add_hra(writer, supplement, HRA_15, terminology, groups, replaced)

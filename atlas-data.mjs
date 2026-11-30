@@ -582,6 +582,42 @@ export function computeMuscleAttachments(positions, structures, entry, info) {
     }
   }
 
+  // Tendon-reach fallback: if a muscle inserts via a long tendon (e.g. rectus femoris -> patella,
+  // gastrocnemius -> calcaneus) and no insertion bone was within 19 mm, search matching insertion bones up to 55 mm
+  if (!insertPos.length && insMatchers.length) {
+    const distalSamples = [];
+    for (let k = 0; k < n; k++) {
+      if ((proj[k] - tMin) / tSpan >= 0.84) {
+        const si = k * 3;
+        distalSamples.push(samples[si], samples[si + 1], samples[si + 2]);
+      }
+    }
+    const insBones = structures.filter((s) =>
+      s.count > 0 && s.category === 'bone' &&
+      (!entry.side || !s.side || s.side === entry.side) &&
+      insMatchers.some((re) => re.test(String(s.english || s.name || '').toLowerCase())) &&
+      boxesOverlap(mBox, s.bounds, 0.065),
+    );
+    const maxTendon2 = 0.058 * 0.058;
+    for (const bone of insBones) {
+      const end = (bone.start + bone.count) * 3;
+      for (let i = bone.start * 3; i < end; i += 9) {
+        const cx = (positions[i] + positions[i + 3] + positions[i + 6]) / 3;
+        const cy = (positions[i + 1] + positions[i + 4] + positions[i + 7]) / 3;
+        const cz = (positions[i + 2] + positions[i + 5] + positions[i + 8]) / 3;
+        let hit = false;
+        for (let ds = 0; ds < distalSamples.length; ds += 3) {
+          const d2 = (cx - distalSamples[ds]) ** 2 + (cy - distalSamples[ds + 1]) ** 2 + (cz - distalSamples[ds + 2]) ** 2;
+          if (d2 <= maxTendon2) { hit = true; break; }
+        }
+        if (hit) {
+          for (let c = 0; c < 9; c++) insertPos.push(positions[i + c]);
+          boneIds.add(bone.id);
+        }
+      }
+    }
+  }
+
   if (!origPos.length && !insertPos.length) return null;
   return {
     origin: new Float32Array(origPos),

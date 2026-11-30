@@ -23,19 +23,20 @@ Structuri preluate: 74 de mușchi ai membrului inferior feminin, deformați radi
 3. Oase feminine reale — BoneHub Visible Human Female
 Alavi și Asseln, https://doi.org/10.57967/hf/10464
 Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
-Structuri preluate: 69 de oase feminine reale (mandibulă, clavicule, scapule, coaste, humerus, radius,
-ulnă și oasele piciorului; craniul BoneHub servește ca reper geometric pentru adaptarea celor 21 de oase
-craniene și faciale individuale), înregistrate pe corpul HRA. Radiusul și ulna drepte
-(incomplete în scanarea sursă) au fost reconstruite prin oglindirea celor stângi și rearticularea cotului.
+Structuri preluate: 58 de oase feminine reale (clavicule, scapule, coaste, humerus, radius, ulnă,
+tarsiene și metatarsiene; craniul și falangele BoneHub servesc ca repere geometrice pentru adaptarea
+oaselor craniene/faciale, mandibulei, dinților și falangelor individuale), înregistrate pe corpul HRA.
+Radiusul și ulna drepte (incomplete în scanarea sursă) au fost reconstruite prin oglindirea celor stângi
+și rearticularea cotului.
 
 4. Structuri adaptate din Z-Anatomy („Z-Anatomy (adaptat)” în catalog.json)
 Gauthier Kervyn și colaboratorii Z-Anatomy — https://www.z-anatomy.com/
 Versiunea sursă 7be0bfc49409b45fda74bf86fc13086fad0f4df2 (derivată din BodyParts3D, CC BY-SA 2.1 JP).
 Licență: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
 https://creativecommons.org/licenses/by-sa/4.0/ (vezi ../CREDITE.txt și ../LICENTA-Z-ANATOMY.txt).
-Modificări: cele 21 de oase individuale ale neurocraniului și viscerocraniului (adaptate pe craniul
-feminin BoneHub cu păstrarea suturilor), oasele mâinilor (27 pe fiecare mână, articulate pe degetele
-tegumentului feminin), mușchii membrului superior, capului, gâtului și trunchiului, vasele și nervii periferici, ligamentele, capsulele
+Modificări: cele 22 de oase individuale ale craniului (neurocraniu, viscerocraniu și mandibulă în ocluzie)
+și cei 28 de dinți individuali, oasele mâinilor (27 pe fiecare mână) și falangele individuale ale piciorului
+(14 pe fiecare picior), mușchii membrului superior, capului, gâtului și trunchiului, vasele și nervii periferici, ligamentele, capsulele
 articulare, cartilajele costale, osul hioid, oscioarele urechii, esofagul, stomacul, tiroida,
 paratiroidele, suprarenalele și hipofiza au fost deformate non-rigid (skinning osos și spline thin-plate
 3D pe repere osoase, viscerale și cutanate), simplificate și ajustate sub piele. Structurile urogenitale

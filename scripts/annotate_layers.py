@@ -131,7 +131,8 @@ DIGESTIVE = (r'oesophag', r'esophag', r'stomach', r'duoden', r'jejun', r'ileum',
 LIVER_LIGAMENT = (r'falciform', r'coronary ligament of liver', r'triangular ligament of liver',
                   r'round ligament of liver', r'ligamentum venosum', r'hepatoduodenal')
 UROGENITAL_LIGAMENT = (r'broad ligament', r'cardinal ligament', r'ovarian ligament', r'round ligament of uterus',
-                       r'suspensory ligament of ovary', r'uterosacral', r'mesosalpinx', r'mesovarium')
+                       r'suspensory ligament of ovary', r'uterosacral', r'mesosalpinx', r'mesovarium',
+                       r'median umbilical')
 URINARY = (r'kidney', r'renal (pelvis|column|papilla|pyramid|medulla)', r'calyx', r'ureter', r'urinary bladder',
            r'urethra')
 GENITAL_INTERNAL = (r'prostate', r'seminal gland', r'ductus deferens', r'ejaculatory', r'epididymis', r'testis',
