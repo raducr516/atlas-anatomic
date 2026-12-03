@@ -984,16 +984,9 @@ def build_all_muscles(mc: dict, pos: np.ndarray, nrm: np.ndarray):
     skin_tree = cKDTree(skin_pts)
 
     # Upgrade Corrugator supercilii-l/r in-place with a clean 3-fascicle anatomical brow muscle
-    corr_f1 = build_tube(
-        [[0.0095, 1.6038, 0.0790], [0.0175, 1.6095, 0.0825], [0.0298, 1.6168, 0.0822]],
-        0.0030, 0.0016, up_hint=[0.0, 1.0, 0.0], n_along=18, n_ring=12,
-    )
-    corr_f2 = build_tube(
-        [[0.0102, 1.6068, 0.0795], [0.0190, 1.6132, 0.0832], [0.0306, 1.6196, 0.0820]],
-        0.0028, 0.0015, up_hint=[0.0, 1.0, 0.0], n_along=18, n_ring=12,
-    )
-    corr_l = tuck_inside_skin(merge_soups(corr_f1, corr_f2), skin_pts, skin_sn, skin_tree, 0.0010)
-    corr_r = mirror_x(corr_l)
+    # (moved as a whole under the skin; per-vertex tucking crumpled the fascicles)
+    from fix_galea_corrugator import build_corrugator_male, skin_sampler
+    corr_l, corr_r = build_corrugator_male(skin_sampler(by_id, pos, nrm))
 
     new_entries: list[tuple[dict, tuple[np.ndarray, np.ndarray]]] = []
 

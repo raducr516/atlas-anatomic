@@ -721,6 +721,21 @@ LOCOMOTOR_DESCRIPTIONS = {
         },
         'plates': [509, 510, 511],
     },
+    'sesamoid-bones-of-foot': {
+        'text': (
+            'Oasele sesamoide ale piciorului (Ossa sesamoidea pedis) sunt oase mici dezvoltate în tendoane; cele constante sunt '
+            'două, situate sub capul metatarsianului I, în tendoanele mușchiului flexor scurt al halucelui. Ele protejează tendonul '
+            'flexorului lung al halucelui și preiau o parte din presiunea de sprijin pe antepicior. Pot exista și sesamoide '
+            'inconstante la celelalte articulații metatarsofalangiene.'
+        ),
+        'details': {
+            'localizare': 'Fața plantară a capului metatarsianului I (sesamoidele medial și lateral), pe ambele picioare',
+            'repere': 'Sesamoidul medial (tibial) și sesamoidul lateral (fibular), unite prin ligamentul intersesamoidian',
+            'articulatii': 'Fața plantară a capului metatarsianului I',
+            'clinic': 'Sesamoidita și fracturile de stres apar la dansatori și alergători; sesamoidul bipartit nu trebuie confundat cu o fractură.',
+        },
+        'plates': [505, 506, 510, 516, 517],
+    },
     'occipitofrontalis-muscle': {
         'text': (
             'Mușchiul occipitofrontal (Musculus occipitofrontalis), componenta principală a mușchiului epicranian, este un mușchi '
@@ -987,30 +1002,10 @@ def main():
         new_phys.append(row)
 
     # 2A. Epicranial aponeurosis (Galea aponeurotica) over calvaria
-    calv = np.concatenate([
-        pts_of('frontal-bone'), pts_of('parietal-bone-l'), pts_of('parietal-bone-r'), pts_of('occipital-bone')
-    ], axis=0)
-    cc = calv.mean(0)
-    calv_tree = cKDTree(calv)
-    u_x = np.linspace(-0.048, 0.048, 17)
-    v_ang = np.linspace(0.55, 2.38, 22)  # from upper forehead over vertex to superior occipital
-    galea_grid = np.zeros((len(u_x), len(v_ang), 3))
-    for ix, xv in enumerate(u_x):
-        lat_frac = (xv / 0.052) ** 2
-        # Narrower anteriorly and posteriorly, wider over parietal eminences
-        for iv, th in enumerate(v_ang):
-            w_scale = 1.0 - 0.28 * ((iv / (len(v_ang) - 1) - 0.5) * 2.0) ** 2
-            x_cur = xv * w_scale
-            ray = np.array([x_cur, np.sin(th) * (1.0 - 0.18 * lat_frac), np.cos(th) * (1.0 - 0.18 * lat_frac)])
-            # March outward along ray from cc to find outer cortical table
-            probes = cc[None, :] + np.linspace(0.045, 0.115, 45)[:, None] * ray[None, :]
-            d_p, _ = calv_tree.query(probes)
-            touch = np.flatnonzero(d_p < 0.0045)
-            outer_p = probes[touch[-1]] if len(touch) else probes[np.argmin(d_p)]
-            out_dir = outer_p - cc
-            out_dir /= max(np.linalg.norm(out_dir), 1e-12)
-            galea_grid[ix, iv] = outer_p + out_dir * 0.0014
-    tv, tn = grid_sheet(galea_grid, thickness=0.0011, normal_out=[0.0, 1.0, 0.0])
+    # (built as a cap between the temporal lines; see fix_galea_corrugator.py for why)
+    from fix_galea_corrugator import build_galea, skin_sampler
+    tv, tn = build_galea(by_id, pos, skin_sampler(by_id, pos, nrm))
+    tn = tn.astype('f8') / 127.0
     add_phys({
         'id': 'epicranial-aponeurosis',
         'name': 'Aponevroza epicraniană (galea aponeurotică)',

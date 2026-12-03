@@ -14,7 +14,7 @@ const views = {
 const PALETTE_WIDTH = 256;
 const PICK_SIZE = 7;
 const ACCENT = new THREE.Color('#ffc46b');
-const AO_VERSION = 'ao-5';
+const AO_VERSION = 'ao-6';
 
 // quality presets: detail = procedural micro-structure, ratio = max device pixel ratio
 const QUALITY = {
@@ -96,8 +96,9 @@ const fragmentShade = /* glsl */ `
     float effAo = kind == 16 ? mix(1.0, ao, .40) : kind == 18 ? mix(1.0, ao, .65) : ao;
 
     vec3 sssTint = kind == 1 || kind == 16 ? vec3(1.0, .82, .66) : kind == 7 ? vec3(1.0, .62, .52) : kind == 4 || kind == 5 ? vec3(1.0, .8, .7) : vec3(1.0, .4, .3);
-    bool isChosen = chosen == vKey || definition.a > .75;
-    bool isMember = !isChosen && definition.a > .25;
+    // isolated structures are shown in their natural colour (no amber tint or rim), so surface detail stays readable
+    bool isChosen = !isolated && (chosen == vKey || definition.a > .75);
+    bool isMember = !isolated && !isChosen && definition.a > .25;
     float lift = isChosen ? 1.10 : isMember ? 1.07 : 1.0;
     vec3 color = shadeSurface(n, worldN, s.albedo * lift, clamp(s.rough, .05, 1.0), spec, wrap, sssTint, effAo, s.cavity);
     if (cutInside) color *= .55;
@@ -702,7 +703,9 @@ export class Viewer {
       const parts = record.entry.count > 0 ? [record.entry] : (record.entry.members || []).map((m) => this.byId.get(m)?.entry).filter(Boolean);
       // Ghosted meshes write no depth, so an inverted-hull outline behind them would fill their interior;
       // ghosted selections are highlighted via their translucent Fresnel rim instead.
-      ranges = parts.filter((entry) => entry.count > 0 && visible.has(entry) && !this.ghostSet?.has(entry.id));
+      // no outline while isolated: the structure is alone on screen and the amber hull hid its surface
+      ranges = this.uniforms.isolated.value ? []
+        : parts.filter((entry) => entry.count > 0 && visible.has(entry) && !this.ghostSet?.has(entry.id));
     }
     const total = ranges.reduce((sum, entry) => sum + entry.count, 0);
     let index = this.outlineGeometry.getIndex();

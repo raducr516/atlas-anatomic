@@ -319,17 +319,14 @@ export const shadingChunk = /* glsl */ `
       s.rough = rough + relief * .15;
       s.cavity = 1.0 - relief * .3 * strength;
     } else if (kind == 1) {
-      // bone: fine pores + soft mottling + faint lamellar banding
-      float pore = vnoise(p * 1400.0);
-      float lp = lod(1.0 / 1400.0) * detail;
+      // bone: soft mottling + faint lamellar banding. No procedural pores: students read them
+      // as real foramina, and they hid the landmarks drawn on the bone.
       float mott = vnoise(p * 90.0) * .6 + vnoise(p * 260.0 + 9.0) * .4;
       float lam = vnoise(q * vec3(40.0, 380.0, 380.0));
-      float pit = smoothstep(.62, .9, pore) * lp;
-      s.height = (mott - .5) * .4 * lod(1.0 / 260.0) - pit * .9 + (lam - .5) * .25 * lod(1.0 / 380.0);
-      s.albedo *= (1.0 + (mott - .5) * .16) * (1.0 - pit * .22);
+      s.height = (mott - .5) * .4 * lod(1.0 / 260.0) + (lam - .5) * .25 * lod(1.0 / 380.0);
+      s.albedo *= 1.0 + (mott - .5) * .16;
       s.albedo = mix(s.albedo, s.albedo * vec3(1.02, .97, .9), smoothstep(.35, .8, mott) * .5);
-      s.rough = rough + pit * .25 - (mott - .5) * .1;
-      s.cavity = 1.0 - pit * .35;
+      s.rough = rough - (mott - .5) * .1;
     } else if (kind == 7) {
       float pore = vnoise(p * 1800.0);
       float m = vnoise(p * 40.0);
