@@ -51,6 +51,10 @@ TERMS = {
     'bulbospongiosus muscle': ('Mușchiul bulbospongios', 'Musculus bulbospongiosus'),
     'superficial transverse perineal muscle': ('Mușchiul transvers superficial al perineului',
                                                'Musculus transversus perinei superficialis'),
+    'deep transverse perineal muscle': ('Mușchiul transvers profund al perineului',
+                                        'Musculus transversus perinei profundus'),
+    'external urethral sphincter': ('Mușchiul sfincter extern al uretrei',
+                                    'Musculus sphincter urethrae externus'),
     'perineal body': ('Centrul tendinos al perineului (corpul perineal)', 'Corpus perineale'),
     # Modelled internal genital organs, bladder and pelvic floor (scripts/female_pelvis.py).
     'vaginal part of cervix': ('Porțiunea vaginală a colului uterin (exocolul)', 'Portio vaginalis cervicis'),

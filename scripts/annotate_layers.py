@@ -354,17 +354,19 @@ def organ_level(system, name, category):
 # to the nearest skin point (how many layers must be peeled off before it is exposed).
 MUSCLE_SCORE_CUTS = [0.55, 1.0, 1.45, 1.95, 2.6, 3.4]        # level 7 (superficial) ... level 1 (deep)
 MUSCLE_OVERRIDES = [   # (pattern on bare english name, level 1..7); deep layers anatomy fixes
-    (r'transversus thoracis|diaphragm|psoas|innermost intercostal', 1),
+    (r'transversus thoracis|diaphragm|psoas|innermost intercostal|subcostal|tensor tympani|stapedius', 1),
     (r'multifidus|rotatores|interspinales|intertransversarii|levatores (breves|longi) costarum', 1),
-    (r'internal intercostal|iliacus|quadratus lumborum|coccygeus|iliococcygeus|pubococcygeus|pubo-analis', 2),
+    (r'articularis (genus|cubiti)|vocalis|deep transverse perineal|external urethral sphincter', 1),
+    (r'internal intercostal|iliacus|quadratus lumborum|coccygeus|iliococcygeus|pubococcygeus|pubo-analis|puborectalis', 2),
+    (r'semispinalis capitis', 4),
     (r'semispinalis', 2),
     (r'external intercostal', 3),
     (r'tibialis posterior', 4),
     (r'^(superior|inferior|medial|lateral) rectus( muscle)?$|^(superior|inferior) oblique( muscle)?$', 5),
-    (r'levator palpebrae', 6),
+    (r'levator palpebrae|corrugator supercilii|lacrimal part of orbicularis', 6),
     (r'rectus abdominis|\bbrachialis', 6),
     (r'platysma|pectoralis major|latissimus dorsi|trapezius|deltoid|gluteus maximus|external abdominal oblique'
-     r'|gastrocnemius|biceps brachii|sternocleidomastoid|sartorius', 7),
+     r'|gastrocnemius|biceps brachii|sternocleidomastoid|sartorius|depressor supercilii|auricularis|transversus menti|palmaris brevis', 7),
 ]
 
 
@@ -564,7 +566,7 @@ class Regions:
         points, labels = [], []
         for _, row in bones:
             name = english(row)
-            limb = 'upper' if has(name, *UPPER_LIMB_BONE) else 'lower' if has(name, *LOWER_LIMB_BONE) else None
+            limb = 'lower' if has(name, *LOWER_LIMB_BONE) else 'upper' if has(name, *UPPER_LIMB_BONE) else None
             v = body.verts(row)[::2]
             if limb:
                 side = row.get('side')

@@ -39,15 +39,17 @@ const state = {
 };
 const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const FEMALE_ASSET_VERSION = 'vhf-5';
+const ASSET_VERSION = 'za-7';
+const FEMALE_ASSET_VERSION = 'vhf-7';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
-  actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', articulatii: 'Articulații',
-  raporturi: 'Raporturi', teritoriu: 'Teritoriu', ramuri: 'Ramuri', functie: 'Funcție',
+  actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', orificii: 'Găuri, canale și fisuri',
+  articulatii: 'Articulații', raporturi: 'Raporturi', teritoriu: 'Teritoriu', ramuri: 'Ramuri', functie: 'Funcție',
   clinic: 'Aplicație clinică', traiect: 'Traiect', rol: 'Rol', tip: 'Tip', atasamente: 'Atașamente',
   structura: 'Structură', drenaj: 'Drenaj', continut: 'Conținut', fixare: 'Mijloace de fixare', 'drenaj limfatic': 'Drenaj limfatic',
 };
 let descriptions = { items: {}, byEnglish: {} };
+let boneLandmarks = { m: {}, f: {} };
 let catalog, viewer, positionsArray, sortedRows, rowById, searchIndexes, matchTerms;
 let visible = new Set();
 let effectiveGhosted = new Set();
@@ -666,11 +668,17 @@ function renderCatalog(resetScroll = true) {
 function prioritizeNames(query) {
   const words = normalize(query).trim().split(/\s+/);
   const sides = new Set(['stanga', 'dreapta', 'left', 'right', 'sinister', 'dexter', 'bilateral']);
-  const phrase = words.filter((word) => !sides.has(word)).join(' ');
+  const noSide = words.filter((word) => !sides.has(word));
+  const phrase = noSide.join(' ');
   if (!phrase) return;
   const weighted = matches.map((entry) => {
-    const alternatives = [structureName(entry), entry.english, entry.latin].map(normalize);
-    const score = alternatives.includes(phrase) ? 0 : alternatives.some((name) => name.startsWith(phrase)) ? 1 : 2;
+    const primary = [structureName(entry), entry.english, entry.latin].map(normalize);
+    const withAliases = [...primary, ...(entry.aliases || []).map(normalize)];
+    const joined = withAliases.join(' ');
+    const score = primary.includes(phrase) ? 0
+      : primary.some((name) => name.startsWith(phrase)) ? 1
+      : noSide.every((w) => joined.includes(w)) ? 2
+      : 3;
     return { entry, score };
   });
   matches = weighted.sort((a, b) => a.score - b.score).map(({ entry }) => entry);
@@ -882,24 +890,143 @@ function restrictPatchRadius(coords, maxRadius = 0.020) {
   return { array: new Float32Array(kept), voxels };
 }
 
-// Compute & cache restricted, disambiguated bone landmarks (drops pairs overlapping > 70%).
-function getBoneLandmarks(boneEntry, textVal) {
-  const key = boneEntry.id;
-  if (boneLandmarkCache.has(key)) return boneLandmarkCache.get(key);
-  const items = textVal.split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+function splitTopLevel(textVal) {
+  const out = [];
+  let buf = '';
+  let depth = 0;
+  for (const ch of String(textVal || '')) {
+    if (ch === '(') { depth++; buf += ch; }
+    else if (ch === ')') { depth = Math.max(0, depth - 1); buf += ch; }
+    else if ((ch === ',' || ch === ';') && depth === 0) {
+      const s = buf.trim();
+      if (s) out.push(s);
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function landmarkKey(rawItem) {
+  return normalize(String(rawItem || '').replace(/\([^)]*\)/g, ' ').split(/[—–]/)[0]).replace(/\s+/g, ' ').trim();
+}
+
+function buildPatchFromSpheres(boneEntry, spheres, isForamen = false) {
+  if (!Array.isArray(spheres) || !spheres.length) return null;
+  const pIds = physicalIds(boneEntry);
+  if (!pIds.length) return null;
+  const coords = [];
+  let dx = 0, dy = 0, dz = 0, dn = 0;
+  for (const sp of spheres) {
+    const [cx, cy, cz, rad, nx = 0, ny = 0, nz = 0] = sp;
+    const hasN = (nx * nx + ny * ny + nz * nz) > 0.04;
+    let rCur = rad || 0.012;
+    let picked = [];
+    for (let pass = 0; pass < 2 && picked.length < 27; pass++) {
+      picked = [];
+      const r2 = rCur * rCur;
+      for (const pid of pIds) {
+        const bRow = rowById.get(pid);
+        if (!bRow || bRow.count <= 0) continue;
+        const end = (bRow.start + bRow.count) * 3;
+        for (let i = bRow.start * 3; i < end; i += 9) {
+          const ax = positionsArray[i], ay = positionsArray[i + 1], az = positionsArray[i + 2];
+          const bx = positionsArray[i + 3], by = positionsArray[i + 4], bz = positionsArray[i + 5];
+          const gx = positionsArray[i + 6], gy = positionsArray[i + 7], gz = positionsArray[i + 8];
+          const mx = (ax + bx + gx) / 3 - cx;
+          const my = (ay + by + gy) / 3 - cy;
+          const mz = (az + bz + gz) / 3 - cz;
+          if (mx * mx + my * my + mz * mz > r2) continue;
+          const ux = bx - ax, uy = by - ay, uz = bz - az;
+          const vx = gx - ax, vy = gy - ay, vz = gz - az;
+          let fnx = uy * vz - uz * vy;
+          let fny = uz * vx - ux * vz;
+          let fnz = ux * vy - uy * vx;
+          const fl = Math.hypot(fnx, fny, fnz);
+          if (fl < 1e-12) continue;
+          fnx /= fl; fny /= fl; fnz /= fl;
+          if (hasN && (fnx * nx + fny * ny + fnz * nz) < (pass === 0 ? -0.05 : -0.35)) continue;
+          const off = 0.00018;
+          picked.push(
+            ax + fnx * off, ay + fny * off, az + fnz * off,
+            bx + fnx * off, by + fny * off, bz + fnz * off,
+            gx + fnx * off, gy + fny * off, gz + fnz * off,
+          );
+          dx += fnx; dy += fny; dz += fnz; dn++;
+        }
+      }
+      rCur *= 1.55;
+    }
+    for (let k = 0; k < picked.length; k++) coords.push(picked[k]);
+  }
+  if (!coords.length) return null;
+  const arr = new Float32Array(coords);
+  const dir = dn > 0 ? new THREE.Vector3(dx / dn, dy / dn, dz / dn) : null;
+  if (dir && dir.lengthSq() > 1e-4) dir.normalize();
+  return {
+    patch: isForamen
+      ? { origin: arr, insertion: new Float32Array(0) }
+      : { origin: new Float32Array(0), insertion: arr },
+    dir,
+  };
+}
+
+function frameBoneLandmark(boneEntry, patchObj) {
+  if (!viewer || !patchObj?.patch) return;
+  const arr = patchObj.patch.origin?.length ? patchObj.patch.origin : patchObj.patch.insertion;
+  if (!arr?.length) return;
+  const box = new THREE.Box3();
+  for (let i = 0; i < arr.length; i += 3) {
+    box.expandByPoint(new THREE.Vector3(arr[i], arr[i + 1], arr[i + 2]));
+  }
+  // Expand slightly with bone context so the landmark is clearly situated on its bone
+  const bBox = new THREE.Box3();
+  for (const pid of physicalIds(boneEntry)) {
+    const b = viewer.boundsFor(pid);
+    if (b) bBox.union(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)));
+  }
+  if (!bBox.isEmpty()) {
+    const bSize = bBox.getSize(new THREE.Vector3()).length();
+    box.expandByScalar(Math.max(0.018, bSize * 0.22));
+    box.intersect(bBox.clone().expandByScalar(0.025));
+  }
+  let dir = patchObj.dir ? patchObj.dir.clone() : viewer.getDirection().clone();
+  if (Math.abs(dir.y) > 0.94) {
+    dir.z += dir.z >= 0 ? 0.30 : -0.30;
+    dir.normalize();
+  }
+  if (!box.isEmpty()) void viewer.frame(box, { direction: dir, duration: 440, padding: 0.35 });
+}
+
+// Compute & cache localized 3D bone landmarks (uses bone-landmarks.json + muscle fallback).
+function getBoneLandmarks(boneEntry, textVal, fieldKey = 'repere') {
+  const cacheKey = boneEntry.id + ':' + fieldKey;
+  if (boneLandmarkCache.has(cacheKey)) return boneLandmarkCache.get(cacheKey);
+  const items = splitTopLevel(textVal);
+  const isForamen = fieldKey === 'orificii';
+  const precomp = boneLandmarks?.[BODY]?.[boneEntry.id] || null;
   const stopWords = new Set(['fata', 'marginea', 'marginile', 'procesul', 'procesele', 'partea', 'portiunea', 'unghiul']);
   const muscles = getMuscleTextIndex();
   const pairCache = new Map();
 
   const resolved = items.map((item) => {
+    const nkey = landmarkKey(item);
+    if (precomp && precomp[nkey]) {
+      const built = buildPatchFromSpheres(boneEntry, precomp[nkey], isForamen);
+      if (built) return { item, direct: null, patch: built.patch, dir: built.dir };
+    }
+
     const direct = matchTerms?.(item, boneEntry.side, ['bone', 'cartilage', 'joint'])
       .find((s) => s.id !== boneEntry.id) || null;
-    if (direct) return { item, direct, patch: null, voxels: null };
+    if (direct) return { item, direct, patch: null, dir: null };
 
-    const normPhrase = normalize(item).replace(/\b(al|a|ai|ale|si|cu|de|pe|la|sau|cel|cea)\b/g, ' ').trim();
+    const normPhrase = normalize(nkey).replace(/\b(al|a|ai|ale|si|cu|de|pe|la|sau|cel|cea)\b/g, ' ').trim();
     const rawTokens = normPhrase.split(/\s+/).filter((w) => w.length >= 4);
     const specific = rawTokens.filter((w) => !stopWords.has(w));
-    if (!specific.length) return { item, direct: null, patch: null, voxels: null };
+    if (!specific.length) return { item, direct: null, patch: null, dir: null };
 
     const origCoords = [], insCoords = [];
     for (const { m, mInfo, oText, iText } of muscles) {
@@ -919,41 +1046,21 @@ function getBoneLandmarks(boneEntry, textVal) {
       if (hitO && att?.origin?.length) for (let k = 0; k < att.origin.length; k++) origCoords.push(att.origin[k]);
       if (hitI && att?.insertion?.length) for (let k = 0; k < att.insertion.length; k++) insCoords.push(att.insertion[k]);
     }
-    if (!origCoords.length && !insCoords.length) return { item, direct: null, patch: null, voxels: null };
+    if (!origCoords.length && !insCoords.length) return { item, direct: null, patch: null, dir: null };
     const combined = origCoords.concat(insCoords);
     const restricted = restrictPatchRadius(combined, 0.020);
-    if (!restricted.array.length || restricted.voxels.size === 0) return { item, direct: null, patch: null, voxels: null };
+    if (!restricted.array.length || restricted.voxels.size === 0) return { item, direct: null, patch: null, dir: null };
     return {
       item,
       direct: null,
-      patch: { origin: new Float32Array(0), insertion: restricted.array },
-      voxels: restricted.voxels,
+      patch: isForamen
+        ? { origin: restricted.array, insertion: new Float32Array(0) }
+        : { origin: new Float32Array(0), insertion: restricted.array },
+      dir: null,
     };
   });
 
-  // Suppress landmarks on the same bone whose 3D zones overlap > 70%
-  const ambiguous = new Set();
-  for (let i = 0; i < resolved.length; i++) {
-    const a = resolved[i];
-    if (!a.voxels) continue;
-    for (let j = i + 1; j < resolved.length; j++) {
-      const b = resolved[j];
-      if (!b.voxels) continue;
-      let shared = 0;
-      const smaller = a.voxels.size <= b.voxels.size ? a.voxels : b.voxels;
-      const larger = smaller === a.voxels ? b.voxels : a.voxels;
-      for (const vx of smaller) if (larger.has(vx)) shared++;
-      if (shared / Math.max(1, smaller.size) > 0.70) {
-        ambiguous.add(i);
-        ambiguous.add(j);
-      }
-    }
-  }
-  for (const idx of ambiguous) {
-    resolved[idx].patch = null;
-    resolved[idx].voxels = null;
-  }
-  boneLandmarkCache.set(key, resolved);
+  boneLandmarkCache.set(cacheKey, resolved);
   return resolved;
 }
 
@@ -1125,25 +1232,29 @@ function renderInfo(entry, branches = [], attachments = null) {
       list.append(element('dt', '', DETAIL_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1)));
       const dd = element('dd', '');
 
-      if (key === 'repere' && entry.category === 'bone') {
-        const resolved = getBoneLandmarks(entry, textVal);
+      if ((key === 'repere' || key === 'orificii') && entry.category === 'bone') {
+        const resolved = getBoneLandmarks(entry, textVal, key);
         const wrap = element('div', 'detail-links');
-        for (const { item, direct, patch } of resolved) {
+        for (const resolvedItem of resolved) {
+          const { item, direct, patch } = resolvedItem;
           if (direct || patch) {
             const chip = element('button', 'landmark-chip is-interactive', item);
             chip.type = 'button';
             if (state.activeLandmark === item) chip.classList.add('is-active');
-            chip.title = direct ? 'Selectează structura în atlas' : 'Evidențiază zona reperului pe os';
+            chip.title = direct ? 'Selectează structura în atlas' : 'Evidențiază și încadrează zona pe osul 3D';
             chip.addEventListener('click', () => {
               if (direct) {
                 select(direct.id, true);
               } else if (patch) {
                 state.activeLandmark = state.activeLandmark === item ? null : item;
                 viewer.setAttachments(state.activeLandmark ? patch : null);
-                for (const b of wrap.querySelectorAll('.landmark-chip')) {
+                for (const b of list.querySelectorAll('.landmark-chip')) {
                   b.classList.toggle('is-active', b === chip && state.activeLandmark !== null);
                 }
-                if (state.activeLandmark) showToast(item + ' · reper evidențiat pe os');
+                if (state.activeLandmark) {
+                  frameBoneLandmark(entry, resolvedItem);
+                  showToast(item.split('(')[0].trim() + ' · evidențiat pe os');
+                }
               }
             });
             wrap.append(chip);
@@ -1184,7 +1295,7 @@ function renderInfo(entry, branches = [], attachments = null) {
     for (const plate of info.plates) plates.append(element('span', 'plate', String(plate)));
     panel.append(plates);
   }
-  panel.append(element('p', 'info-source', 'Text original, redactat după Netter, Atlas de anatomie a omului, ed. a 3-a.'));
+  panel.append(element('p', 'info-source', 'Text original, redactat după V. Papilian (Anatomia omului, vol. I) și F. H. Netter (Atlas de anatomie a omului, ed. a 3-a).'));
   panel.scrollTop = 0;
 }
 
@@ -1525,7 +1636,7 @@ function waitFrame() {
 
 async function getAsset(path, binary = false, optional = false) {
   const femaleGeometry = BODY === 'f' && ['catalog.json', 'positions.bin', 'normals.bin'].includes(path);
-  const location = femaleGeometry ? 'female/' + path + '?v=' + FEMALE_ASSET_VERSION : path;
+  const location = femaleGeometry ? 'female/' + path + '?v=' + FEMALE_ASSET_VERSION : path + '?v=' + ASSET_VERSION;
   const response = await fetch('./assets/' + location);
   if (!response.ok) {
     if (optional) return null;
@@ -1545,8 +1656,10 @@ async function start() {
       getAsset('positions.bin', true),
       getAsset('normals.bin', true, true).catch(() => null),
       getAsset('descriptions.json', false, true).catch(() => null),
-    ]).then(([meta, pos, norm, text]) => {
+      getAsset('bone-landmarks.json', false, true).catch(() => null),
+    ]).then(([meta, pos, norm, text, lm]) => {
       if (text) descriptions = text;
+      if (lm) boneLandmarks = lm;
       return [meta, pos, norm];
     });
     validateCatalog(metadata, data);
@@ -1556,7 +1669,7 @@ async function start() {
     catalog = metadata;
     const unsorted = catalog.structures;
     rowById = new Map(unsorted.map((entry) => [entry.id, entry]));
-    searchIndexes = new Map(unsorted.map((entry) => [entry.id, searchIndex(entry)]));
+    searchIndexes = new Map(unsorted.map((entry) => [entry.id, searchIndex(entry, describe(entry))]));
     sortedRows = [...unsorted].sort((a, b) => romSort.compare(structureTitle(a), structureTitle(b)));
     positionsArray = new Float32Array(data);
     const normals = normalData?.byteLength === positionsArray.length ? new Int8Array(normalData) : null;

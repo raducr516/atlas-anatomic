@@ -944,9 +944,10 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
     bh_pts = bonehub['cranium-and-maxilla'][1]
     skull_rows = [r for r in male_rows if r['category'] == 'bone' and (r['english'].lower() in SKULL or r['id'] == 'mandible')]
     tooth_rows = [r for r in male_rows if r['category'] == 'tooth' and r.get('count')]
+    suture_rows = [r for r in male_rows if r['category'] == 'joint' and 'suture' in r['english'].lower() and r.get('count')]
     if not skull_rows:
         return
-    all_rows = skull_rows + tooth_rows
+    all_rows = skull_rows + tooth_rows + suture_rows
     meshes = {r['id']: weld(mpos[r['start']:r['start'] + r['count']], np.arange(r['count']).reshape(-1, 3))
               for r in all_rows}
     m_cranium = np.unique(np.concatenate([meshes[r['id']][0] for r in skull_rows if r['id'] != 'mandible']), axis=0)
@@ -973,16 +974,27 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
                     np.full(sum(len(x) for x in src_l), 2.5e-3)) if src_l else (lambda x: x)
     emitted_bones = []
     emitted_upper_teeth, emitted_lower_teeth = [], []
+    emitted_sutures = []
+    suture_by_base = defaultdict(list)
     residuals = []
     for r in all_rows:
         side = SIDE.get(r.get('side'))
         cat = r['category']
-        record = terminology.record(r['english'], cat, side, source=ZA, raw='Z-Anatomy ' + r['id'])
+        src_tag = 'Modelat' if r.get('source') == 'Modelat' else ZA
+        raw_tag = r.get('sourceObject', 'modelat:' + r['id']) if src_tag == 'Modelat' else 'Z-Anatomy ' + r['id']
+        record = terminology.record(r['english'], cat, side, source=src_tag, raw=raw_tag)
         record['name'] = r['name']
         if r.get('latin'):
             record['latin'] = r['latin']
-        if r['id'] in descriptions and record['id'] != r['id']:
-            record['descriptionId'] = r['id']
+        if r.get('aliases'):
+            existing = {a.lower() for a in record.get('aliases', [])}
+            for alias in r['aliases']:
+                if alias.lower() not in existing and alias.lower() != record['name'].lower():
+                    record.setdefault('aliases', []).append(alias)
+                    existing.add(alias.lower())
+        desc_id = r.get('descriptionId') or r['id']
+        if desc_id in descriptions and record['id'] != desc_id:
+            record['descriptionId'] = desc_id
         points, faces = meshes[r['id']]
         warped = tps(apply(sim, points))
         if cat == 'bone' and r['id'] != 'mandible':
@@ -991,6 +1003,11 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
         if writer.emit(record, warped, faces, nrm):
             if cat == 'bone':
                 emitted_bones.append(record)
+            elif cat == 'joint':
+                emitted_sutures.append(record)
+                if side in ('l', 'r'):
+                    base_id = r['id'].removesuffix('-l').removesuffix('-r')
+                    suture_by_base[base_id].append((r, record))
             elif 'upper' in r['english'].lower():
                 emitted_upper_teeth.append(record)
             else:
@@ -1003,6 +1020,30 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
             if alias.lower() not in {a.lower() for a in grp['aliases']}:
                 grp['aliases'].append(alias)
         writer.group(grp, emitted_bones)
+    if emitted_sutures:
+        for base_id, pairs_list in suture_by_base.items():
+            if len(pairs_list) >= 2:
+                sample_r = pairs_list[0][0]
+                sgrp = terminology.record(sample_r['english'], 'joint', None, source='Modelat', raw='modelat:' + base_id)
+                sgrp['name'] = sample_r['name']
+                if sample_r.get('latin'):
+                    sgrp['latin'] = sample_r['latin']
+                if sample_r.get('aliases'):
+                    for alias in sample_r['aliases']:
+                        if alias.lower() not in {a.lower() for a in sgrp.get('aliases', [])}:
+                            sgrp.setdefault('aliases', []).append(alias)
+                if base_id in descriptions and sgrp['id'] != base_id:
+                    sgrp['descriptionId'] = base_id
+                writer.group(sgrp, [rec for _, rec in pairs_list])
+        cs_grp = terminology.record('Cranial sutures', 'joint', None, source='Modelat', raw='modelat:cranial-sutures')
+        cs_grp['name'] = 'Suturile craniului'
+        cs_grp['latin'] = 'Suturae cranii'
+        for alias in ('suturile craniului', 'suturi craniene', 'suturae cranii', 'suturile capului', 'fontanele'):
+            if alias.lower() not in {a.lower() for a in cs_grp.get('aliases', [])}:
+                cs_grp.setdefault('aliases', []).append(alias)
+        if 'cranial-sutures' in descriptions and cs_grp['id'] != 'cranial-sutures':
+            cs_grp['descriptionId'] = 'cranial-sutures'
+        writer.group(cs_grp, emitted_sutures)
     if emitted_upper_teeth:
         ug = terminology.record('Upper teeth', 'tooth', None, source=ZA, raw='Z-Anatomy upper-teeth')
         writer.group(ug, emitted_upper_teeth)
@@ -1012,7 +1053,7 @@ def add_skull(writer, terminology, bonehub, male_rows, mpos, descriptions, log=p
     if emitted_upper_teeth and emitted_lower_teeth:
         tg = terminology.record('Tooth row', 'tooth', None, source=ZA, raw='Z-Anatomy tooth-row')
         writer.group(tg, emitted_upper_teeth + emitted_lower_teeth)
-    log(f'Skull: {len(emitted_bones)} bones + {len(emitted_upper_teeth) + len(emitted_lower_teeth)} teeth '
+    log(f'Skull: {len(emitted_bones)} bones + {len(emitted_sutures)} sutures + {len(emitted_upper_teeth) + len(emitted_lower_teeth)} teeth '
         f'fitted to BoneHub cranium (similarity {med0 * 1000:.1f} mm -> TPS median {np.median(residuals) * 1000:.1f} mm)')
 
 
@@ -1561,6 +1602,8 @@ def name_rule(row, female_names):
         return 'female endocrine organ'
     if system == 'connective' and CONNECTIVE_SKIP.search(english):
         return 'female joint (HRA)'
+    if category == 'joint' and 'suture' in english:
+        return 'female skull suture'
     if EQUIVALENT.get(key, key) in female_names:
         return 'same name in female'
     return 'keep'
@@ -1729,7 +1772,8 @@ def fill(writer, terminology, sources, source_dir, log=print, metrics_file=None)
             near = tree.query(sample)[0] < .003
             if kind == 'muscle':
                 near |= igl.fast_winding_number(fv, ff_, sample) > .5
-            if near.mean() > (.45 if kind == 'muscle' else .6):
+            if near.mean() > (.45 if kind == 'muscle' else .6) and r.get('source') != 'Modelat' and not r['id'].startswith((
+                    'adductor-minimus-', 'iliotibial-tract-')):
                 reasons['overlaps a female structure'].append(r['id'])
                 continue
         if (m := re.fullmatch(r'costal cartilage of (\w+) rib', r['english'].lower())) and row_side(r):
@@ -1750,10 +1794,12 @@ def fill(writer, terminology, sources, source_dir, log=print, metrics_file=None)
         if not len(f):
             continue
         p, f = _simplify(p, f, len(f) if len(f) < 500 else max(500, int(len(f) * .72)))
+        src_tag = 'Modelat' if r.get('source') == 'Modelat' else ZA
+        src_obj = r.get('sourceObject', 'modelat:' + r['id']) if src_tag == 'Modelat' else 'Z-Anatomy ' + r['id']
         row = {'id': r['id'] if r['id'] not in used else r['id'] + '-za', 'name': r['name'],
-               'english': r['english'], 'category': r['category'], 'source': ZA,
-               'sourceObject': 'Z-Anatomy ' + r['id']}
-        for field in ('latin', 'side', 'subtype'):
+               'english': r['english'], 'category': r['category'], 'source': src_tag,
+               'sourceObject': src_obj}
+        for field in ('latin', 'side', 'subtype', 'aliases'):
             if r.get(field):
                 row[field] = r[field]
         description = r.get('descriptionId') or r['id']

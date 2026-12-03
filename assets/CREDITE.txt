@@ -26,8 +26,8 @@ DOI: 10.48539/HBM352.BTSQ.586 — licență CC BY 4.0 (https://creativecommons.o
 Modificări: selecție de organe, aliniere la scheletul Z-Anatomy, denumiri în română. Detalii: female/CREDITE-HRA.txt
 
 Descrieri
-Texte originale, redactate după informațiile din Frank H. Netter, „Atlas de anatomie a omului”, ediția a 3-a (ed. în limba română).
-Nu sunt reproduse imagini sau texte din atlas; numerele de planșă sunt doar trimiteri pentru studiu.
+Texte originale în limba română, redactate după informațiile din Victor Papilian, „Anatomia omului, vol. I — Aparatul locomotor” (ed. a XI-a) și Frank H. Netter, „Atlas de anatomie a omului”, ediția a 3-a.
+Nu sunt reproduse imagini sau texte din lucrările de referință; numerele de planșă sunt doar trimiteri pentru studiu.
 
 Corp feminin complet (actualizare)
 - Human Reference Atlas, Female v1.10 și v1.5 — Kristen Browne și Heidi Schlehlein, HuBMAP. CC BY 4.0.
@@ -36,6 +36,7 @@ Corp feminin complet (actualizare)
 - Structuri adaptate din Z-Anatomy (https://www.z-anatomy.com/): geometria masculină deformată non-rigid în corpul feminin, simplificată și corectată. Părțile adaptate rămân sub CC BY-SA 4.0.
 - Organe genitale externe, uretră și perineu superficial: modelate pentru acest atlas pe reperele corpului HRA; vaginul HRA remodelat în treimea inferioară, tegumentul sculptat în regiunea vulvară. CC BY 4.0.
 
-Aspect și histologie 3D
+Aspect, mușchi complementari, suturi craniene, formațiuni aponevrotice și histologie 3D
+- Mușchii complementari, suturile craniene și faciale (40 suturi 3D), oasele sesamoide ale policelui, aponevrozele, fasciile, retinaculele și tendonul calcanean (marcați „Modelat” în catalog), precum și tabelul tridimensional al reperelor osoase (bone-landmarks.json), sunt create procedural pentru acest atlas pe reperele anatomice ale scheletului și organelor și se distribuie sub CC BY 4.0.
 - Materialele, iluminarea și ocluzia ambientală sunt create pentru acest atlas (fără texturi preluate).
 - Modelele microscopice din secțiunea Histologie 3D (detailed/) sunt create procedural pentru acest atlas și distribuite sub CC BY 4.0 (vezi detailed/CREDITE.md).

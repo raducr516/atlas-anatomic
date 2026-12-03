@@ -14,7 +14,7 @@ const views = {
 const PALETTE_WIDTH = 256;
 const PICK_SIZE = 7;
 const ACCENT = new THREE.Color('#ffc46b');
-const AO_VERSION = 'ao-3';
+const AO_VERSION = 'ao-5';
 
 // quality presets: detail = procedural micro-structure, ratio = max device pixel ratio
 const QUALITY = {

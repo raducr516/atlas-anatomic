@@ -46,9 +46,10 @@ SOURCES = {
         'license': 'CC BY 4.0',
     },
     MODELLED: {
-        'label': 'Modelat pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py): organe '
-                 'genitale externe și interne, vezica urinară, ureterele, uretra feminină, canalul anal și '
-                 'mușchii perineului și ai diafragmei pelvine, după reperele corpului HRA',
+        'label': 'Modelat pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py, '
+                 'scripts/add_missing_muscles.py, scripts/add_cranial_sutures.py): organe genitale externe și interne, '
+                 'vezica urinară, ureterele, uretra feminină, canalul anal, mușchii perineului, ai diafragmei pelvine, '
+                 'suturile craniului și mușchi complementari cranio-cervicali, toracici și ai membrelor',
         'url': '',
         'license': 'CC BY 4.0',
     },
@@ -696,6 +697,135 @@ def main():
         # BoneHub bones (with repaired right forearm & seated elbows) + Z-Anatomy hands and soft structures.
         fill(writer, terminology, SOURCES, args.source_dir)
         add_groups(writer, terminology, groups)
+        extra_group_specs = [
+            ('corrugator-supercilii', 'Corrugator supercilii muscle', 'Mușchiul corugator al sprâncenei (sprâncenos)',
+             'Musculus corrugator supercilii', 'muscle',
+             lambda r: r['id'] in ('corrugator-supercilii-l', 'corrugator-supercilii-r'),
+             ['corugator', 'corrugator supercilii', 'sprâncenos', 'mușchiul corugator']),
+            ('masseter-muscle', 'Masseter muscle', 'Mușchiul maseter', 'Musculus masseter', 'muscle',
+             lambda r: r['id'] in ('superficial-part-of-masseter-l', 'deep-part-of-masseter-l',
+                                   'superficial-part-of-masseter-r', 'deep-part-of-masseter-r'),
+             ['maseter', 'masseter', 'mușchiul maseter']),
+            ('sesamoid-bones-of-hand', 'Sesamoid bones of hand', 'Oase sesamoide ale mâinii (police)',
+             'Ossa sesamoidea manus', 'bone',
+             lambda r: r['id'] in ('sesamoid-bones-of-hand-l', 'sesamoid-bones-of-hand-r'),
+             ['sesamoide mana', 'sesamoide police', 'oasele sesamoide ale policelui']),
+            ('sesamoid-bones-of-foot', 'Sesamoid bones of foot', 'Oase sesamoide ale piciorului',
+             'Ossa sesamoidea pedis', 'bone',
+             lambda r: r['id'] in ('sesamoid-bones-of-foot-l', 'sesamoid-bones-of-foot-r'),
+             ['sesamoide picior', 'sesamoide haluce']),
+            ('temporal-fascia', 'Temporal fascia', 'Fascia temporală', 'Fascia temporalis', 'ligament',
+             lambda r: r['id'] in ('temporal-fascia-l', 'temporal-fascia-r'),
+             ['fascia temporala', 'aponevroza temporala']),
+            ('masseteric-fascia', 'Masseteric fascia', 'Fascia maseterină', 'Fascia masseterica', 'ligament',
+             lambda r: r['id'] in ('masseteric-fascia-l', 'masseteric-fascia-r'),
+             ['fascia maseterina', 'fascia parotidomaseterina']),
+            ('thoracolumbar-fascia', 'Thoracolumbar fascia', 'Fascia toracolombară', 'Fascia thoracolumbalis', 'ligament',
+             lambda r: r['id'] in ('thoracolumbar-fascia-l', 'thoracolumbar-fascia-r'),
+             ['fascia toracolombara', 'aponevroza lombara', 'fascia lumbodorsala']),
+            ('flexor-retinaculum-of-hand', 'Flexor retinaculum of hand', 'Retinaculul flexorilor mâinii (lig. carpian transvers)',
+             'Retinaculum musculorum flexorum manus', 'ligament',
+             lambda r: r['id'] in ('flexor-retinaculum-of-hand-l', 'flexor-retinaculum-of-hand-r'),
+             ['retinaculul flexorilor', 'ligamentul carpian transvers', 'canalul carpian']),
+            ('extensor-retinaculum-of-hand', 'Extensor retinaculum of hand', 'Retinaculul extensorilor mâinii',
+             'Retinaculum musculorum extensorum manus', 'ligament',
+             lambda r: r['id'] in ('extensor-retinaculum-of-hand-l', 'extensor-retinaculum-of-hand-r'),
+             ['retinaculul extensorilor mainii', 'ligamentul inelar dorsal al carpului']),
+            ('palmar-aponeurosis', 'Palmar aponeurosis', 'Aponevroza palmară', 'Aponeurosis palmaris', 'ligament',
+             lambda r: r['id'] in ('palmar-aponeurosis-l', 'palmar-aponeurosis-r'),
+             ['aponevroza palmara', 'dupuytren']),
+            ('calcaneal-tendon', 'Calcaneal tendon', 'Tendonul calcanean (tendonul lui Achile)', 'Tendo calcaneus (Achillis)', 'ligament',
+             lambda r: r['id'] in ('calcaneal-tendon-l', 'calcaneal-tendon-r'),
+             ['tendonul lui achile', 'tendonul ahilian', 'tendonul calcanean', 'achilles tendon', 'ahile']),
+            ('plantar-aponeurosis', 'Plantar aponeurosis', 'Aponevroza plantară', 'Aponeurosis plantaris', 'ligament',
+             lambda r: r['id'] in ('plantar-aponeurosis-l', 'plantar-aponeurosis-r'),
+             ['aponevroza plantara', 'fasciita plantara', 'fascia plantara']),
+            ('extensor-retinaculum-of-ankle', 'Extensor retinaculum of ankle', 'Retinaculul extensorilor gleznei',
+             'Retinaculum musculorum extensorum pedis', 'ligament',
+             lambda r: r['id'] in ('extensor-retinaculum-of-ankle-l', 'extensor-retinaculum-of-ankle-r'),
+             ['retinaculul extensorilor gleznei', 'ligamentul frondiform']),
+            ('flexor-retinaculum-of-ankle', 'Flexor retinaculum of ankle', 'Retinaculul flexorilor gleznei (lig. laciniat)',
+             'Retinaculum musculorum flexorum pedis', 'ligament',
+             lambda r: r['id'] in ('flexor-retinaculum-of-ankle-l', 'flexor-retinaculum-of-ankle-r'),
+             ['retinaculul flexorilor gleznei', 'ligamentul laciniat', 'canalul tarsian']),
+            ('fibular-retinaculum', 'Fibular retinaculum', 'Retinaculul mușchilor fibulari (peronieri)',
+             'Retinaculum musculorum fibularium', 'ligament',
+             lambda r: r['id'] in ('fibular-retinaculum-l', 'fibular-retinaculum-r'),
+             ['retinaculul fibularilor', 'retinaculul peronierilor']),
+            ('vertebral-column', 'Vertebral column', 'Coloana vertebrală', 'Columna vertebralis', 'bone',
+             lambda r: r['category'] == 'bone' and ('vertebra' in r['english'].lower() or r['id'] in ('sacrum', 'coccyx')),
+             ['coloana vertebrala', 'rahis', 'sira spinarii', 'vertebre']),
+            ('thoracic-skeleton', 'Thoracic skeleton', 'Scheletul toracelui (cușca toracică)', 'Compages thoracis', 'bone',
+             lambda r: r['category'] == 'bone' and (
+                 r['id'] in ('manubrium-of-sternum', 'body-of-sternum', 'xiphoid-process')
+                 or r['id'].endswith(('-rib-l', '-rib-r')) or 'thoracic vertebra' in r['english'].lower()
+             ),
+             ['cusca toracica', 'scheletul toracelui', 'torace osos', 'coaste']),
+            ('bony-pelvis', 'Bony pelvis', 'Bazinul osos (pelvisul)', 'Pelvis', 'bone',
+             lambda r: r['category'] == 'bone' and (
+                 r['id'] in ('sacrum', 'coccyx') or re.search(r'\b(ilium|ischium|pubis|hip bone)\b', r['english'].lower())
+             ),
+             ['bazin', 'bazinul osos', 'pelvis', 'centura pelviana']),
+            ('carpal-bones', 'Carpal bones', 'Oasele carpului', 'Ossa carpi', 'bone',
+             lambda r: r['id'].removesuffix('-l').removesuffix('-r') in {
+                 'scaphoid-bone', 'lunate-bone', 'triquetrum-bone', 'pisiform-bone',
+                 'trapezium-bone', 'trapezoid-bone', 'capitate-bone', 'hamate-bone'
+             },
+             ['carp', 'oasele carpului', 'carpiene', 'masivul carpian']),
+            ('tarsal-bones', 'Tarsal bones', 'Oasele tarsului', 'Ossa tarsi', 'bone',
+             lambda r: r['id'].removesuffix('-l').removesuffix('-r') in {
+                 'talus', 'calcaneus', 'navicular-bone', 'cuboid-bone',
+                 'medial-cuneiform-bone', 'intermediate-cuneiform-bone', 'lateral-cuneiform-bone'
+             },
+             ['tars', 'oasele tarsului', 'tarsiene']),
+            ('occipitofrontalis-muscle', 'Occipitofrontalis muscle', 'Mușchiul occipitofrontal (epicranian)',
+             'Musculus occipitofrontalis', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('frontalis-', 'occipitalis-')),
+             ['occipitofrontal', 'epicranian', 'epicranius']),
+            ('erector-spinae-muscle', 'Erector spinae muscle', 'Mușchiul erector spinal (sacrospinal)',
+             'Musculus erector spinae', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('iliocostalis-', 'longissimus-', 'spinalis-')),
+             ['erector spinal', 'masa comuna', 'sacrospinal']),
+            ('triceps-surae-muscle', 'Triceps surae muscle', 'Mușchiul triceps sural', 'Musculus triceps surae', 'muscle',
+             lambda r: r['category'] == 'muscle' and ('gastrocnemius' in r['id'] or r['id'].startswith('soleus')),
+             ['triceps sural', 'molet']),
+            ('iliopsoas-muscle', 'Iliopsoas muscle', 'Mușchiul iliopsoas', 'Musculus iliopsoas', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('psoas-major', 'iliacus')),
+             ['iliopsoas', 'psoas iliac']),
+            ('quadriceps-femoris-muscle', 'Quadriceps femoris muscle', 'Mușchiul cvadriceps femural',
+             'Musculus quadriceps femoris', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('rectus-femoris', 'vastus-')),
+             ['cvadriceps', 'cvadriceps femural', 'quadriceps']),
+            ('rotator-cuff', 'Rotator cuff', 'Coafa rotatorilor', 'Musculi rotatorii humeri', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('supraspinatus', 'infraspinatus', 'teres-minor', 'subscapularis')),
+             ['coafa rotatorilor', 'mansonul rotatorilor']),
+            ('hamstring-muscles', 'Hamstring muscles', 'Mușchii ischiogambieri', 'Musculi regiones femoris posterioris', 'muscle',
+             lambda r: r['category'] == 'muscle' and ('biceps-femoris' in r['id'] or r['id'].startswith(('semitendinosus', 'semimembranosus'))),
+             ['ischiogambieri', 'hamstrings']),
+            ('pes-anserinus', 'Pes anserinus', 'Laba de gâscă (pes anserinus)', 'Pes anserinus', 'muscle',
+             lambda r: r['category'] == 'muscle' and r['id'].startswith(('sartorius', 'gracilis', 'semitendinosus')),
+             ['laba de gasca', 'pes anserinus']),
+        ]
+        existing_by_id = {r['id']: r for r in writer.rows}
+        for gid, eng, ro, lat, cat, pred, al_list in extra_group_specs:
+            if gid in existing_by_id:
+                ex = existing_by_id[gid]
+                ex['name'] = ro
+                ex['category'] = cat
+                ex['latin'] = lat
+                ex['descriptionId'] = gid
+                ex['aliases'] = list(dict.fromkeys(ex.get('aliases', []) + al_list))
+                continue
+            members = [r for r in writer.rows if r.get('count', 0) > 0 and pred(r)]
+            if len(members) >= 2:
+                grp = terminology.record(eng, cat, None, source=MODELLED, raw='modelat:' + gid)
+                grp['id'] = gid
+                grp['name'] = ro
+                grp['latin'] = lat
+                grp['descriptionId'] = gid
+                grp['aliases'] = list(dict.fromkeys(grp.get('aliases', []) + al_list))
+                writer.group(grp, members)
+                existing_by_id[gid] = grp
         writer.finish()
     # System bar data (system / level / regions per structure, top-level systems and regions).
     annotate(args.output)

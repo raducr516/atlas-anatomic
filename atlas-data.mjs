@@ -28,16 +28,21 @@ export function normalize(value) {
   return String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 }
 
+export function foldDoubleConsonants(value) {
+  return String(value || '').replace(/([bcdfghjklmnpqrstvwxz])\1+/g, '$1');
+}
+
 export function catalogSearch(structures, query, indexes) {
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return structures;
+  const foldedTerms = terms.map(foldDoubleConsonants);
   return structures.filter((structure) => {
     const index = indexes?.get(structure.id) || searchIndex(structure);
-    return terms.every((term) => index.includes(term));
+    return terms.every((term, i) => index.includes(term) || index.includes(foldedTerms[i]));
   });
 }
 
-export function searchIndex(structure) {
+export function searchIndex(structure, info = null) {
   const side = String(structure.side || '').toLowerCase();
   const sides = {
     l: 'stânga left sinister', left: 'stânga left sinister',
@@ -45,11 +50,17 @@ export function searchIndex(structure) {
     stânga: 'stânga left sinister', dreapta: 'dreapta right dexter',
     both: 'bilateral', midline: 'median central',
   };
-  return normalize([
+  const extraLandmarks = (structure.category === 'bone' || structure.category === 'joint') && info?.details
+    ? [info.details.repere, info.details.orificii]
+    : [];
+  const base = normalize([
     structureName(structure), structure.name, structure.english, structure.latin, structure.id,
     ...(structure.aliases || []),
+    ...extraLandmarks,
     sides[side] || side, categories[structure.category]?.label, systems[structure.system]?.label,
   ].filter(Boolean).join(' '));
+  const folded = foldDoubleConsonants(base);
+  return folded === base ? base : base + ' ' + folded;
 }
 
 // Systems, in the order of the system bar. `short` is the bar label, `label` the full name.
@@ -112,11 +123,47 @@ export const atlasPresets = [
     ghost: /sternum|manubrium|xiphoid|\brib\b/,
   },
   {
+    id: 'skull-sutures',
+    label: 'Craniu · oase și suturi',
+    region: 'head-neck',
+    direction: [0.42, 0.22, 0.88],
+    systems: { skeletal: 1, connective: 1 },
+  },
+  {
+    id: 'skull-base',
+    label: 'Baza craniului · exobază și găuri',
+    region: 'head-neck',
+    direction: [0.0, -0.88, 0.47],
+    systems: { skeletal: 1 },
+    ghost: /\bmandible\b|\bhyoid\b|vertebra|atlas|axis/,
+  },
+  {
+    id: 'head-mimic-mastication',
+    label: 'Cap și gât · mimică și masticație (Papilian I–II)',
+    region: 'head-neck',
+    direction: [0.38, 0.06, 0.92],
+    systems: { skeletal: 'max', connective: 3, muscular: 'max' },
+  },
+  {
     id: 'head-neck-nv',
     label: 'Cap și gât · neurovascular',
     region: 'head-neck',
     direction: [0.58, 0.1, 0.81],
     systems: { skeletal: 'max', muscular: 4, arterial: 3, venous: 3, nervous: 3, endocrine: 'max' },
+  },
+  {
+    id: 'trunk-anterior-wall',
+    label: 'Trunchi · torace, teaca drepților și linia albă (Papilian III)',
+    region: 'abdomen',
+    direction: [0.12, 0.04, 0.99],
+    systems: { skeletal: 'max', connective: 3, muscular: 6 },
+  },
+  {
+    id: 'diaphragm-posterior-wall',
+    label: 'Diafragma și iliopsoasul (Papilian V)',
+    region: 'abdomen',
+    direction: [0.08, -0.34, 0.94],
+    systems: { skeletal: 'max', connective: 2, muscular: 2, arterial: 1, venous: 1 },
   },
   {
     id: 'thorax-organs',
@@ -151,38 +198,45 @@ export const atlasPresets = [
   },
   {
     id: 'back-deep',
-    label: 'Spate · coloană și planuri profunde',
+    label: 'Spate · coloană, erector spinal și fascii (Papilian IV)',
     region: 'back',
     direction: [0, 0.06, -1],
-    systems: { skeletal: 'max', connective: 2, muscular: 3, nervous: 2 },
+    systems: { skeletal: 'max', connective: 3, muscular: 4, nervous: 2 },
   },
   {
     id: 'upper-limb-r-nv',
-    label: 'Membru sup. dr. · plex și vase',
+    label: 'Membru sup. dr. · plex, mușchi și retinacule (Papilian VI–IX)',
     region: 'upper-limb-r',
     direction: [-0.25, 0.05, 0.96],
-    systems: { skeletal: 'max', connective: 2, muscular: 4, arterial: 4, nervous: 3 },
+    systems: { skeletal: 'max', connective: 3, muscular: 5, arterial: 4, nervous: 3 },
   },
   {
     id: 'upper-limb-l-nv',
-    label: 'Membru sup. stg. · plex și vase',
+    label: 'Membru sup. stg. · plex, mușchi și retinacule (Papilian VI–IX)',
     region: 'upper-limb-l',
     direction: [0.25, 0.05, 0.96],
-    systems: { skeletal: 'max', connective: 2, muscular: 4, arterial: 4, nervous: 3 },
+    systems: { skeletal: 'max', connective: 3, muscular: 5, arterial: 4, nervous: 3 },
   },
   {
     id: 'lower-limb-r-nv',
-    label: 'Membru inf. dr. · mușchi și vase',
+    label: 'Membru inf. dr. · trigonul Scarpa și vase (Papilian XI–XII)',
     region: 'lower-limb-r',
     direction: [-0.22, 0.04, 0.97],
-    systems: { skeletal: 'max', connective: 2, muscular: 5, arterial: 4, venous: 3, nervous: 3 },
+    systems: { skeletal: 'max', connective: 3, muscular: 6, arterial: 4, venous: 3, nervous: 3 },
   },
   {
     id: 'lower-limb-l-nv',
-    label: 'Membru inf. stg. · mușchi și vase',
+    label: 'Membru inf. stg. · trigonul Scarpa și vase (Papilian XI–XII)',
     region: 'lower-limb-l',
     direction: [0.22, 0.04, 0.97],
-    systems: { skeletal: 'max', connective: 2, muscular: 5, arterial: 4, venous: 3, nervous: 3 },
+    systems: { skeletal: 'max', connective: 3, muscular: 6, arterial: 4, venous: 3, nervous: 3 },
+  },
+  {
+    id: 'lower-limb-posterior',
+    label: 'Membru inf. · fese, ischiogambieri și tendonul Achile (Papilian XIII–XV)',
+    region: 'lower-limb-l',
+    direction: [0.16, -0.04, -0.98],
+    systems: { skeletal: 'max', connective: 3, muscular: 7, nervous: 3 },
   },
 ];
 

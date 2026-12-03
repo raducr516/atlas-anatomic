@@ -799,6 +799,26 @@ class Vulva:
         r = (URETHRA_RADIUS - .07 * s) * CM
         self.add('Female urethra', 'organ', *tapered(path, r, r, [0, 0, 1], ends=(.15, .05)))
         self.urethra_path = path
+        # Deep transverse perineal muscle (urogenital diaphragm, superior/deep to superficial transverse perineal)
+        for side, sign in (('r', -1), ('l', 1)):
+            isch = L.ischium[side][0]
+            tuber = isch[isch[:, 1].argmin()]
+            d_start = np.array([tuber[0] - sign * 1.15 * CM, tuber[1] + .85 * CM, tuber[2] + 1.05 * CM])
+            d_end = body_center + np.array([sign * .35, .65, .35]) * CM
+            d_path = self.keep_off_bone(spline([d_start, (d_start + d_end) / 2 + np.array([0, .05, .2]) * CM, d_end], 26), .22, .05)
+            self.add('Deep transverse perineal muscle', 'muscle',
+                     *tapered(d_path, .48 * CM, .16 * CM, [0, 1, 0], ends=(.25, .25)), side=side, depth=3)
+        # External urethral sphincter (striated rhabdosphincter around middle third of female urethra)
+        u_mid = path[len(path) // 2]
+        u_tan = normalize(path[len(path) // 2 + 2] - path[len(path) // 2 - 2])
+        u_e1 = np.array([1., 0., 0.])
+        u_e2 = normalize(np.cross(u_tan, u_e1))
+        th_ring = np.linspace(0, 2 * np.pi, 28, endpoint=False)
+        r_ring = (URETHRA_RADIUS + .19) * CM
+        sph_ring = u_mid + r_ring * (np.cos(th_ring)[:, None] * u_e1 + np.sin(th_ring)[:, None] * u_e2)
+        sph_sec = [ellipse(.34 * CM, .15 * CM, 10) for _ in th_ring]
+        self.add('External urethral sphincter', 'muscle',
+                 *loft(sph_ring, sph_sec, u_tan, closed=True), depth=3)
         return self.parts
 
     def _vestibule(self):
