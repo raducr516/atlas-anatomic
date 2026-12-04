@@ -37,6 +37,6 @@ Corp feminin complet (actualizare)
 - Organe genitale externe, uretră și perineu superficial: modelate pentru acest atlas pe reperele corpului HRA; vaginul HRA remodelat în treimea inferioară, tegumentul sculptat în regiunea vulvară. CC BY 4.0.
 
 Aspect, mușchi complementari, suturi craniene, formațiuni aponevrotice și histologie 3D
-- Mușchii complementari, suturile craniene și faciale (40 suturi 3D), oasele sesamoide ale policelui, aponevrozele, fasciile, retinaculele și tendonul calcanean (marcați „Modelat” în catalog), precum și tabelul tridimensional al reperelor osoase (bone-landmarks.json), sunt create procedural pentru acest atlas pe reperele anatomice ale scheletului și organelor și se distribuie sub CC BY 4.0.
+- Mușchii complementari, suturile craniene și faciale (40 suturi 3D), sistemul limfatic masculin și colectoarele/lanțurile ganglionare regionale, oasele sesamoide ale policelui, aponevrozele, fasciile, retinaculele și tendonul calcanean (marcați „Modelat” în catalog), precum și tabelul tridimensional al reperelor osoase (bone-landmarks.json), sunt create procedural pentru acest atlas pe reperele anatomice ale scheletului și organelor și se distribuie sub CC BY 4.0.
 - Materialele, iluminarea și ocluzia ambientală sunt create pentru acest atlas (fără texturi preluate).
 - Modelele microscopice din secțiunea Histologie 3D (detailed/) sunt create procedural pentru acest atlas și distribuite sub CC BY 4.0 (vezi detailed/CREDITE.md).

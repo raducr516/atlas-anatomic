@@ -123,6 +123,14 @@ export const atlasPresets = [
     ghost: /sternum|manubrium|xiphoid|\brib\b/,
   },
   {
+    id: 'lymphatic-tree',
+    label: 'Sistem limfatic · splină, timus, canal toracic și ganglioni',
+    region: 'all',
+    direction: [0.18, 0.05, 0.98],
+    systems: { skeletal: 'max', lymphatic: 'max', venous: 2 },
+    ghost: /sternum|manubrium|xiphoid|\brib\b|clavicle/,
+  },
+  {
     id: 'skull-sutures',
     label: 'Craniu · oase și suturi',
     region: 'head-neck',

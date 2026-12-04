@@ -9,7 +9,7 @@ Atlas anatomic și histologic interactiv în browser (three.js), gratuit, în li
   - **Human Reference Atlas / HuBMAP, Female v1.10 și v1.5** (Kristen Browne & Heidi Schlehlein, DOI `10.48539/HBM352.BTSQ.586`), licență **CC BY 4.0**;
   - **Visible Human Female Lower Extremity** (Andreassen et al., `https://digitalcommons.du.edu/visiblehuman/1/`), licență **CC BY 4.0**;
   - **BoneHub Visible Human Female** (Alavi & Asseln, `https://doi.org/10.57967/hf/10464`), licență **CC BY 4.0**;
-  - **Organe pelvine, perineu, organe genitale externe feminine, suturi craniene, mușchi complementari și formațiuni aponevrotice/tendinoase:** modelate procedural pentru acest atlas (`scripts/female_vulva.py`, `scripts/female_pelvis.py`, `scripts/add_missing_muscles.py`, `scripts/add_cranial_sutures.py`, `scripts/add_papilian_locomotor.py`), licență **CC BY 4.0** (`assets/female/CREDITE-HRA.txt`).
+  - **Organe pelvine, perineu, organe genitale externe feminine, suturi craniene, mușchi complementari, formațiuni aponevrotice/tendinoase și colectoare/lanțuri ganglionare limfatice:** modelate procedural pentru acest atlas (`scripts/female_vulva.py`, `scripts/female_pelvis.py`, `scripts/add_missing_muscles.py`, `scripts/add_cranial_sutures.py`, `scripts/add_papilian_locomotor.py`, `scripts/add_lymphatic_system.py`), licență **CC BY 4.0** (`assets/female/CREDITE-HRA.txt`).
 - **Modele detaliate (histologie 3D):** create procedural pentru acest atlas (`detailed/`), licență **CC BY 4.0** (`detailed/CREDITE.md`).
 - **Randare 3D:** three.js (`vendor/THREE-LICENSE.txt`), licență **MIT**.
 

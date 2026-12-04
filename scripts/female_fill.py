@@ -1586,8 +1586,10 @@ def name_rule(row, female_names):
     system, category = row.get('system'), row['category']
     if MALE_ONLY.search(english):
         return 'male-specific'
-    if system in ('urogenital', 'integumentary', 'lymphatic'):
+    if system in ('urogenital', 'integumentary'):
         return 'system covered by female sources'
+    if system == 'lymphatic' and re.search(r'\b(spleen|thymus|palatine tonsil)\b', english):
+        return 'female lymphoid organ (HRA)'
     if category in ('bone', 'tooth'):
         return 'keep' if bone_key(row['english'], row.get('side')) is None and category == 'bone' else 'female bone'
     if HEART.search(english):

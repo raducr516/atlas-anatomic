@@ -42,17 +42,19 @@ paratiroidele, suprarenalele și hipofiza au fost deformate non-rigid (skinning 
 3D pe repere osoase, viscerale și cutanate), simplificate și ajustate sub piele. Structurile urogenitale
 masculine au fost excluse. Părțile adaptate rămân sub licența CC BY-SA 4.0.
 
-5. Organe pelvine, perineu, organe genitale externe și mușchi complementari modelați original („Modelat” în catalog.json)
-Create procedural pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py, scripts/add_missing_muscles.py) pe reperele
+5. Organe pelvine, perineu, organe genitale externe, suturi, mușchi complementari și sistem limfatic modelate original („Modelat” în catalog.json)
+Create procedural pentru acest atlas (scripts/female_vulva.py, scripts/female_pelvis.py, scripts/add_missing_muscles.py, scripts/add_cranial_sutures.py, scripts/add_papilian_locomotor.py, scripts/add_lymphatic_system.py) pe reperele
 anatomice ale corpului HRA și ale scheletului: vulva (muntele pubian, labiile mari și mici, vestibulul vaginal, orificiile
 uretral și vaginal), clitorisul (gland, corp, rădăcini), bulbii vestibulari, glandele vestibulare mari
 (Bartholin), uretra feminină, vaginul, uterul (exocol, endocol, istm, corp, fund), trompele uterine cu
 infundibul și fimbrii, ovarele și corpul galben, ligamentele rotunde, proprii și suspensoare ale ovarului,
 ligamentul larg, mezosalpinxul și mezovarul, vezica urinară (cu trigonul și orificiile ureterale),
 ureterele, ligamentul ombilical median, canalul anal, sfincterul anal extern, ridicătorul anal, mușchii
-perineului superficial și profund (inclusiv sfincterul uretral extern) și mușchii complementari cranio-faciali,
-ai limbii, vălului palatin, urechii medii, cefei, toracelui și membrelor; tegumentul HRA a fost sculptat în
-regiunea vulvară, iar rectul și colonul sigmoid au fost ajustate local.
+perineului superficial și profund (inclusiv sfincterul uretral extern), suturile craniene și faciale,
+mușchii complementari, formațiunile fasciale/aponevrotice/tendinoase și colectoarele și lanțurile ganglionare
+limfatice (cisterna chyli, canalul toracic, ductul limfatic drept, trunchiurile limfatice, amigdalele faringiană
+și linguală și grupele ganglionare regionale); tegumentul HRA a fost sculptat în regiunea vulvară, iar rectul și
+colonul sigmoid au fost ajustate local.
 Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
 6. Materiale, iluminare, ocluzie ambientală și descrieri

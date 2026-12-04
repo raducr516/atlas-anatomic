@@ -152,7 +152,7 @@ export function materialFor(structure, fallbackColor = '#c8a8a0') {
   } else if (category === 'lymph' || (category === 'organ' && system === 'lymphatic')) {
     const rule = organRule(name, structure.sourceOrgan);
     if (rule && /spleen|thymus|tonsil/.test(rule[0].source)) { color = rule[1]; kind = rule[2]; }
-    else { color = /vessel|duct/.test(name) ? '#8fcf7c' : '#79c06a'; kind = KIND.lymph; }
+    else { color = /vessel|duct|trunk|cisterna/.test(name) ? '#8fcf7c' : '#79c06a'; kind = KIND.lymph; }
   } else if (category === 'ligament') {
     color = '#d3dfe1'; kind = KIND.fibrous;
     // ligaments of the uterus and ovary: white-pink peritoneal cords

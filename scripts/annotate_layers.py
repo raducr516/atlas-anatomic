@@ -140,7 +140,7 @@ GENITAL_INTERNAL = (r'prostate', r'seminal gland', r'ductus deferens', r'ejacula
 GENITAL_EXTERNAL = (r'penis', r'scrotum', r'clitoris', r'labium', r'vulva', r'mons pubis', r'vestibul',
                     r'vaginal orifice')
 BREAST = (r'mammary', r'lactiferous', r'nipple', r'areola')
-LYMPH_ORGAN = (r'spleen', r'thymus', r'palatine tonsil')
+LYMPH_ORGAN = (r'spleen', r'thymus', r'tonsil')
 FASCIA = (r'iliotibial tract', r'\bfascia\b(?! latae)', r'^(deep |superficial )?fascia', r'retinacul', r'aponeurosis')
 SPINE = (r'vertebra', r'sacrum', r'coccyx', r'intervertebral', r'nucleus pulposus', r'longitudinal ligament',
          r'ligamenta flava', r'interspinous ligament', r'supraspinous ligament', r'nuchal ligament',
