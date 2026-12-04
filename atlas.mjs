@@ -39,8 +39,8 @@ const state = {
 };
 const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const ASSET_VERSION = 'za-9';
-const FEMALE_ASSET_VERSION = 'vhf-9';
+const ASSET_VERSION = 'za-10';
+const FEMALE_ASSET_VERSION = 'vhf-10';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', orificii: 'Găuri, canale și fisuri',

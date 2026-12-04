@@ -138,7 +138,7 @@ export function materialFor(structure, fallbackColor = '#c8a8a0') {
   } else if (category === 'tooth') {
     color = '#efe5cb'; kind = KIND.tooth;
   } else if (category === 'muscle') {
-    if (/tendon|aponeuros|retinacul|tendinous|central tendon/.test(name)) { color = '#e4dccd'; kind = KIND.tendon; }
+    if (/tendon|aponeuros|retinacul|tendinous|central tendon|iliotibial tract/.test(name)) { color = '#e4dccd'; kind = KIND.tendon; }
     else if (/heart|cardiac|myocard/.test(name)) { color = '#9e3a36'; kind = KIND.muscle; }
     else { color = '#8a3432'; kind = KIND.muscle; }
   } else if (category === 'vessel') {

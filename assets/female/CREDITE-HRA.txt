@@ -23,11 +23,13 @@ Structuri preluate: 74 de mușchi ai membrului inferior feminin, deformați radi
 3. Oase feminine reale — BoneHub Visible Human Female
 Alavi și Asseln, https://doi.org/10.57967/hf/10464
 Licență: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
-Structuri preluate: 58 de oase feminine reale (clavicule, scapule, coaste, humerus, radius, ulnă,
-tarsiene și metatarsiene; craniul și falangele BoneHub servesc ca repere geometrice pentru adaptarea
-oaselor craniene/faciale, mandibulei, dinților și falangelor individuale), înregistrate pe corpul HRA.
-Radiusul și ulna drepte (incomplete în scanarea sursă) au fost reconstruite prin oglindirea celor stângi
-și rearticularea cotului.
+Structuri preluate: oase feminine reale (clavicule, coaste, humerus, radius, ulnă, femur, patelă, tibie,
+fibulă, os coxal, tarsiene și metatarsiene, precum și oasele mari ale craniului: frontal, parietale,
+occipital, temporale, sfenoid, maxilare, zigomatice, nazale, decupate din craniul segmentat), înregistrate
+pe corpul HRA. Vertebrele HRA au fost potrivite pe vertebrele BoneHub ale aceleiași persoane. Brațul drept
+(humerus, radius, ulnă; antebrațul e incomplet în scanarea sursă) a fost reconstruit prin oglindirea celui
+stâng. Scapulele, oasele mâinii și falangele piciorului au forma oaselor Z-Anatomy, așezate pe pozițiile
+reale (vezi punctul 4).
 
 4. Structuri adaptate din Z-Anatomy („Z-Anatomy (adaptat)” în catalog.json)
 Gauthier Kervyn și colaboratorii Z-Anatomy — https://www.z-anatomy.com/
