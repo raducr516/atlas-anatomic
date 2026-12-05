@@ -14,7 +14,7 @@ export const KIND = {
 const KIND_PARAMS = {
   [KIND.organ]:   [.36, .75, .45, .55],
   [KIND.bone]:    [.62, .45, .30, 1.0],
-  [KIND.muscle]:  [.40, .72, .46, 1.0],
+  [KIND.muscle]:  [.58, .42, .50, 1.0],
   [KIND.tendon]:  [.30, .85, .25, .70],
   [KIND.vessel]:  [.26, .90, .35, .35],
   [KIND.nerve]:   [.40, .65, .30, .80],
@@ -127,7 +127,7 @@ function organRule(name, source) {
 function hex(color) { return color.toLowerCase(); }
 
 // skeletal muscle: warm orange-red belly (the tendinous parts are whitened in the shader)
-const MUSCLE_COLOR = '#b34a36';
+const MUSCLE_COLOR = '#bf5e46';
 
 /** Display colour + shading parameters for one catalog structure. */
 export function materialFor(structure, fallbackColor = '#c8a8a0') {
@@ -255,8 +255,31 @@ const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]
 const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 const BINS = 16;
 // broad sheets whose longest direction is not their fibre direction
+// (directions are given for the left side of the body, +x = lateral; mirrored on the right)
 const FIBRE_AXIS = [
   [/frontalis|occipitalis|procerus/, [0, 1, 0]],
+  [/transverse part of trapezius|quadratus femoris/, [1, 0, 0]],
+  [/gluteus maximus/, [.75, -.65, 0]],
+  [/rhomboid/, [.8, -.6, 0]],
+  [/serratus posterior superior/, [.8, -.6, 0]],
+  [/serratus posterior inferior/, [.8, .6, 0]],
+  [/bucinator|buccinator/, [0, 0, 1]],
+  [/mylohyoid/, [1, -.25, 0]],
+];
+// fans: direction from the muscle towards the point its fibres converge on, and how far beyond the
+// narrow end that point lies (as a fraction of the muscle's extent in that direction)
+const FIBRE_FAN = [
+  [/temporalis/, [0, -1, .2], .22],
+  [/platysma/, [-.3, 1, 0], .9],
+  [/pectoralis major/, [1, .12, 0], .3],
+  [/pectoralis minor/, [.5, .85, 0], .2],
+  [/latissimus dorsi/, [.75, .65, .05], .25],
+  [/descending part of trapezius/, [.9, -.4, 0], .5],
+  [/ascending part of trapezius/, [.7, .7, 0], .35],
+  [/gluteus (medius|minimus)/, [.45, -.9, 0], .2],
+  [/infraspinatus|subscapularis/, [1, .25, 0], .25],
+  [/iliacus/, [0, -1, .3], .3],
+  [/adductor (longus|brevis|magnus)|pectineus/, [-.5, .85, 0], .3],
 ];
 
 // muscles whose ends are not whitened (sphincters, sheets inserting into skin or raphes, multi-part groups)
@@ -412,11 +435,14 @@ export function fibreField(positions, start, count, structure) {
   if (isMuscle && /(internal|innermost) intercostal|internal abdominal oblique/.test(name)) return wind([0, 1, 0], trunkAxis(), /intercostal/.test(name) ? 58 : 42, false);
   if (isMuscle && /transversus abdominis|transversus thoracis|pharyngeal constrictor/.test(name)) return wind([0, 1, 0], trunkAxis(), 0, false);
 
+  if (isMuscle && /serratus anterior/.test(name)) return wind([0, 1, 0], trunkAxis(), -22, false);
+
   // --- fan or parallel ---
+  const lateral = center[0] < 0 ? -1 : 1;
   const fixed = isMuscle && FIBRE_AXIS.find(([rule]) => rule.test(name));
   if (fixed) {
     // known fibre direction of a broad sheet, laid into the sheet
-    const e3 = eig[2].vector, v = fixed[1], off = dot3(v, e3);
+    const e3 = eig[2].vector, v = [fixed[1][0] * lateral, fixed[1][1], fixed[1][2]], off = dot3(v, e3);
     field.axis = unit3([v[0] - off * e3[0], v[1] - off * e3[1], v[2] - off * e3[2]]);
     field.radius = meanRadius(field.axis, center);
     setThin();
@@ -432,7 +458,33 @@ export function fibreField(positions, start, count, structure) {
     field.thin = [0, 0, 1];
     return field;
   }
-  if (isMuscle && !fixed && profile.len > .03) {
+  const fan = isMuscle && !fixed && FIBRE_FAN.find(([rule]) => rule.test(name));
+  if (fan) {
+    // known fan: the focus lies beyond the end of the muscle that points along the given direction
+    const v = unit3([fan[1][0] * lateral, fan[1][1], fan[1][2]]);
+    const proj = new Float32Array(n);
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < n; k++) {
+      proj[k] = (c[k * 3] - center[0]) * v[0] + (c[k * 3 + 1] - center[1]) * v[1] + (c[k * 3 + 2] - center[2]) * v[2];
+      lo = Math.min(lo, proj[k]); hi = Math.max(hi, proj[k]);
+    }
+    const span = hi - lo, tip = [0, 0, 0];
+    let weight = 0;
+    for (let k = 0; k < n; k++) {
+      if (proj[k] < hi - span * .08) continue;
+      const a = Math.hypot(av[k * 3], av[k * 3 + 1], av[k * 3 + 2]);
+      weight += a;
+      for (let j = 0; j < 3; j++) tip[j] += c[k * 3 + j] * a;
+    }
+    const focus = tip.map((value, j) => value / weight + v[j] * span * fan[2]);
+    field.mode = 1;
+    field.aux = focus;
+    field.axis = unit3([center[0] - focus[0], center[1] - focus[1], center[2] - focus[2]]);
+    field.radius = Math.max(.005, Math.hypot(center[0] - focus[0], center[1] - focus[1], center[2] - focus[2]));
+    profile = axisProfile(sample, center, field.axis);
+    setThin();
+  }
+  if (isMuscle && !fixed && !fan && profile.len > .03) {
     let best = null;
     const candidates = [field.axis];
     if (eig[1].value > eig[0].value * .22) candidates.push(unit3(eig[1].vector));
@@ -698,21 +750,58 @@ export const shadingChunk = /* glsl */ `
     return s;
   }
 
-  // muscle fibres: streaks that are long in 'along' and fine in 'across' (both in metres)
-  vec4 fibres(float along, float across, float spread) {
-    float l1 = lod(.0042 * spread), l2 = lod(.0013 * spread), l3 = lod(.00045 * spread) * detail;
-    float n1 = vnoise(vec3(along * 9.0, across * 240.0, 3.0));
-    float n2 = vnoise(vec3(along * 20.0, across * 780.0, 17.0));
-    float n3 = vnoise(vec3(along * 45.0, across * 2200.0, 41.0));
-    float groove = (1.0 - smoothstep(.0, .3, abs(n1 - .5) * 2.0)) * l1;   // soft seams between fascicles
-    float streak = pow(1.0 - abs(n2 - .5) * 2.0, 2.2) * l2;               // pale fibre lines
-    return vec4(mix(.5, n1, l1), streak, (n3 - .5) * l3, groove);
+  float hash12(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * .1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
+  float vnoise2(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
+  }
+  // one scale of muscle fibres. u: across the fibres, v: along them, both in fibre widths.
+  // returns (tone, pale fibre line, dark line between fibres)
+  vec3 strand(float u, float v) {
+    u += (vnoise2(vec2(u * .11 + 3.7, v * .03)) - .5) * 2.4;             // fibres waver a little
+    float a = vnoise2(vec2(u, v * .011 + 11.3));
+    float b = vnoise2(vec2(u * .61 + 19.7, v * .017));
+    float pale = pow(1.0 - abs(a - .5) * 2.0, 3.0);
+    float dark = 1.0 - smoothstep(0.05, .42, abs(b - .5) * 2.0);
+    return vec3(a, pale, dark);
+  }
+  // muscle fibres at a scale that follows the zoom, so they stay a few pixels wide: fine threads from
+  // close up, bundles from afar. 'along' and 'across' in metres; px: one pixel in units of 'across';
+  // spread: metres per unit of 'across'.
+  // returns (tone, pale line, dark line, seam between fascicles); 'height' gets the relief in metres
+  const float FIBRE = .00016;
+  vec4 fibres(float along, float across, float px, float spread, out float height) {
+    float level = clamp(log2(px * 3.4 / FIBRE), 0.0, 5.5);
+    float k = floor(level), t = level - k;
+    float w = FIBRE * exp2(k);
+    vec3 s0 = strand(across / w, along / w);
+    vec3 s1 = strand(across * .5 / w, along * .5 / w);
+    vec3 fine = mix(s0, s1, t);
+    // fascicles: bundles five fibres wide
+    float b0 = vnoise2(vec2(across * .2 / w + 7.1, along * .0024 / w));
+    float b1 = vnoise2(vec2(across * .1 / w + 7.1, along * .0012 / w));
+    float bundle = mix(b0, b1, t);
+    float seam = 1.0 - smoothstep(0.0, .2, abs(bundle - .5) * 2.0);
+    // pale fibres come in wisps (fixed size, so the muscle keeps its look while zooming)
+    float wisp = smoothstep(.5, .85, vnoise2(vec2(across / .0045 + 31.0, along / .11)));
+    float calm = 1.0 - smoothstep(3.5, 5.5, level) * .45;                     // calmer on the whole body
+    float tone = (fine.x - .5) * .75 + (bundle - .5) * .35 + .5;
+    float pale = fine.y * (.42 + wisp * 1.15);
+    height = ((s1.x - .5) * .35 + (bundle - .5) * .8 - seam * .7) * w * (1.0 + t) * spread * calm * detail * .5;
+    return vec4(mix(.5, tone, calm), pale * calm, fine.z * calm, seam * calm);
   }
   // two projections around the fibre direction, weighted by how well each lies in the surface
-  vec4 fibrePair(float along, vec2 across, vec2 weight, float spread) {
+  vec4 fibrePair(float along, vec2 across, vec2 px, vec2 weight, float spread, out float height) {
     vec4 f = vec4(0.0);
-    if (weight.x > .02) f += fibres(along, across.x, spread) * weight.x;
-    if (weight.y > .02) f += fibres(along, across.y + .37, spread) * weight.y;
+    float h = 0.0;
+    height = 0.0;
+    if (weight.x > .02) { f += fibres(along, across.x, px.x, spread, h) * weight.x; height += h * weight.x; }
+    if (weight.y > .02) { f += fibres(along, across.y + .37, px.y, spread, h) * weight.y; height += h * weight.y; }
     return f;
   }
   float tendonSample(ivec2 cell, int i) {
@@ -765,36 +854,55 @@ export const shadingChunk = /* glsl */ `
     weight = pow(max(weight, 0.0), vec2(4.0));
     weight /= max(weight.x + weight.y, 1e-4);
     vec4 f = vec4(.5, 0.0, 0.0, 0.0);
+    float relief = 0.0;
     if (detail > 0.0 && strength > 0.0) {
-      f = fibrePair(along, across, weight, spread);
-      if (seam > 0.0) f = mix(f, fibrePair(along2, across, weight, spread), seam);
+      // one pixel across the fibres, as seen: wider where the surface turns away in that direction.
+      // (from the smooth normal, not from screen derivatives, which would jump from facet to facet)
+      vec3 V = transpose(mat3(viewMatrix)) * vec3(0.0, 0.0, 1.0);
+      vec2 px = vec2(pixelWorld / spread);
+      if (mode < 2) {
+        vec3 gx = side - dot(side, N) * N, gy = thin - dot(thin, N) * N;
+        px *= vec2(1.0 / max(length(gx - dot(gx, V) * V), .3 * length(gx) + 1e-4), 1.0 / max(length(gy - dot(gy, V) * V), .3 * length(gy) + 1e-4)) * vec2(dot(gx, gx), dot(gy, gy));
+        px = max(px, vec2(pixelWorld / spread) * .5);
+      } else {
+        px /= max(abs(dot(N, V)), .35);
+      }
+      f = fibrePair(along, across, px, weight, spread, relief);
+      if (seam > 0.0) {
+        float relief2;
+        f = mix(f, fibrePair(along2, across, px, weight, spread, relief2), seam);
+        relief = mix(relief, relief2, seam);
+      }
     }
 
-    vec3 base = albedo * (1.0 + (f.x - .5) * .30 * strength);
-    base = mix(base, base * vec3(1.06, .82, .76), smoothstep(.45, .85, f.x) * .4 * strength);
-    base = mix(base, vec3(.92, .55, .42), f.y * .5 * strength);
-    base *= (1.0 - f.w * .13 * strength) * (1.0 + f.z * .3);
-    float height = (-f.w * .55 + f.y * .45 + f.z * .5 + (f.x - .5) * .5) * strength;
-
-    // tendon: read the profile along the axis; the junction is jagged along the fibres
-    float tend = 0.0;
+    // tendon: read the profile along the axis; single fibres turn white earlier or later, so the
+    // junction is a comb of long streaks
+    float tend = 0.0, nearTendon = 0.0;
     if (mode < 2 && ext.y > ext.x) {
       float a = dot(p - shape.xyz, axis);
-      float len = ext.y - ext.x;
-      float jit = dot(vec2(vnoise(vec3(along * 3.0, across.x * 170.0, 7.0)), vnoise(vec3(along * 3.0, across.y * 170.0, 9.0))), weight) - .5 + (f.y - .25) * .5;
-      float t = clamp((a - ext.x) / len + jit * .07, 0.0, 1.0);
-      float x = clamp(t * 16.0 - .5, 0.0, 15.0);
+      float x = clamp((a - ext.x) / (ext.y - ext.x) * 16.0 - .5, 0.0, 15.0);
       int i0 = int(floor(x));
-      tend = mix(tendonSample(cell, i0), tendonSample(cell, min(i0 + 1, 15)), fract(x));
-      if (ext.z > 0.0) tend = max(tend, 1.0 - smoothstep(0.0, 1.0, (a - ext.x) / ext.z + jit * 1.2 - .2));
-      if (ext.w > 0.0) tend = max(tend, 1.0 - smoothstep(0.0, 1.0, (ext.y - a) / ext.w + jit * 1.2 - .2));
-      tend = smoothstep(.3, .72, tend);
+      float raw = mix(tendonSample(cell, i0), tendonSample(cell, min(i0 + 1, 15)), fract(x));
+      if (ext.z > 0.0) raw = max(raw, 1.0 - smoothstep(0.0, 1.0, (a - ext.x) / ext.z));
+      if (ext.w > 0.0) raw = max(raw, 1.0 - smoothstep(0.0, 1.0, (ext.y - a) / ext.w));
+      vec2 u = across;
+      float jit = dot(vec2(vnoise2(vec2(u.x / .0009, along * 4.0)), vnoise2(vec2(u.y / .0009 + 5.3, along * 4.0))), weight) * .55
+                + dot(vec2(vnoise2(vec2(u.x / .0035 + 9.1, along * 2.0)), vnoise2(vec2(u.y / .0035 + 2.7, along * 2.0))), weight) * .45 - .5;
+      jit += (f.y - .2) * .25;
+      nearTendon = smoothstep(0.0, .5, raw);
+      tend = smoothstep(.36, .64, raw + jit * 3.4 * raw * (1.0 - raw));
     }
-    vec3 tendon = vec3(.80, .74, .62) * (1.0 + (f.x - .5) * .14 - f.w * .12 + f.y * .1);
+
+    vec3 base = albedo * (1.0 + (f.x - .5) * .36 * strength);
+    base = mix(base, base * vec3(.74, .56, .54), f.z * .5 * strength);
+    base *= 1.0 - f.w * .24 * strength;
+    base = mix(base, vec3(.80, .47, .35), min(f.y * (.55 + nearTendon * 1.3), .9) * strength);
+
+    vec3 tendon = vec3(.84, .80, .71) * (1.0 + (f.x - .5) * .18 - f.z * .16 - f.w * .12 + f.y * .08);
     s.albedo = mix(base, tendon, tend);
-    s.height = mix(height, height * .45, tend);
-    s.rough = mix(rough + f.w * .12 - f.y * .05, .3, tend);
-    s.cavity = 1.0 - f.w * .25 * strength * (1.0 - tend * .6);
+    s.height = relief * strength * mix(1.0, .5, tend);
+    s.rough = mix(rough + f.w * .08 - f.y * .04, .42, tend);
+    s.cavity = 1.0 - (f.w * .22 + f.z * .1) * strength * (1.0 - tend * .5);
     return s;
   }
 `;
