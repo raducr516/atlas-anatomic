@@ -24,6 +24,8 @@ const state = {
   isolated: null,
   hidden: new Set(),
   ghosted: new Set(),
+  // the selected structure stays solid, everything else visible is faded to a translucent context
+  spotlight: false,
   peekingHidden: false,
   attachmentMode: false,
   attachmentBones: new Set(),
@@ -39,8 +41,8 @@ const state = {
 };
 const undoStack = [];
 const BODY = new URLSearchParams(location.search).get('corp') === 'femeie' ? 'f' : 'm';
-const ASSET_VERSION = 'za-10';
-const FEMALE_ASSET_VERSION = 'vhf-10';
+const ASSET_VERSION = 'za-15';
+const FEMALE_ASSET_VERSION = 'vhf-15';
 const DETAIL_LABELS = {
   origine: 'Origine', insertie: 'Inserție', inervatie: 'Inervație', vascularizatie: 'Vascularizație',
   actiune: 'Acțiune', localizare: 'Localizare', repere: 'Repere', orificii: 'Găuri, canale și fisuri',
@@ -56,6 +58,7 @@ let effectiveGhosted = new Set();
 let matches = [];
 let renderedCount = 0;
 let isolatedBounds = null;
+let spotlightActive = false;
 let toastTimer = 0;
 
 function icon(name) {
@@ -131,7 +134,7 @@ function undo() {
 // Start like an atlas plate: the whole skeleton, every other system off.
 function initialSystems() {
   return Object.fromEntries(Object.entries(catalog.systems).map(([key, meta]) =>
-    [key, { on: key === 'skeletal' && meta.levels > 0, level: meta.levels }]));
+    [key, { on: key === 'skeletal' && meta.levels > 0, level: meta.defaultLevel }]));
 }
 
 function structureTitle(entry) {
@@ -312,10 +315,10 @@ function applyPreset(presetId) {
     if (spec && meta.levels > 0) {
       state.systems[key] = {
         on: true,
-        level: spec === 'max' ? meta.levels : Math.min(meta.levels, Math.max(1, spec)),
+        level: spec === 'max' ? meta.defaultLevel : Math.min(meta.levels, Math.max(1, spec)),
       };
     } else {
-      state.systems[key] = { on: false, level: meta.levels };
+      state.systems[key] = { on: false, level: meta.defaultLevel };
     }
   }
   if (preset.ghost) {
@@ -439,6 +442,18 @@ function toggleGhostSelected() {
   applyGeometry();
   renderCatalog(false);
   showToast(structureName(entry) + (allGhosted ? ' · opac' : ' · estompat'));
+}
+
+const FADE_KEY = 'atlas.fadeOnSearch';
+function fadeOnSearch() {
+  try { return localStorage.getItem(FADE_KEY) !== '0'; } catch { return true; }
+}
+
+function toggleSpotlight() {
+  if (!state.selected || state.isolated !== null) return;
+  state.spotlight = !state.spotlight;
+  applyGeometry();
+  showToast(state.spotlight ? 'Celelalte structuri sunt estompate' : 'Structurile sunt din nou opace');
 }
 
 function showAllStructures() {
@@ -741,7 +756,15 @@ function applyGeometry() {
     for (const pid of physicalIds(selEntry)) effectiveGhosted.add(pid);
   }
   if (state.isolated === null && !isVisible(selEntry)) state.selected = null;
-  viewer.setVisible(rows, effectiveGhosted);
+  if (!state.selected) state.spotlight = false;
+  spotlightActive = state.spotlight && state.isolated === null && !state.attachmentMode && !state.peekingHidden;
+  if (spotlightActive) {
+    const keep = new Set(physicalIds(selEntry));
+    for (const id of state.ghosted) keep.delete(id);
+    if (keep.size) effectiveGhosted = new Set(rows.filter((row) => !keep.has(row.id)).map((row) => row.id));
+    else spotlightActive = false;
+  }
+  viewer.setVisible(rows, effectiveGhosted, spotlightActive);
   isolatedBounds = state.isolated === null ? null : viewer.boundsFor(state.isolated);
   if (state.section !== 'off') updateSection();
   updateSystemBar();
@@ -769,11 +792,13 @@ function select(id, fromCatalog = false) {
   }
   if (!entry) {
     if (state.isolated === null) state.selected = null;
-    updateSelection();
+    if (state.spotlight && !state.selected) applyGeometry();
+    else updateSelection();
     updateCatalogSelection();
     return;
   }
   state.selected = id;
+  if (fromCatalog && fadeOnSearch()) state.spotlight = true;
   // Selecting explicitly from search/catalog un-hides a hidden structure so the user can study it.
   if (fromCatalog && isHiddenEntry(entry)) {
     for (const pid of physicalIds(entry)) state.hidden.delete(pid);
@@ -790,7 +815,9 @@ function select(id, fromCatalog = false) {
     applyGeometry();
     renderCatalog(false);
   } else {
-    updateSelection();
+    // the faded context is rebuilt around the new selection
+    if (state.spotlight) applyGeometry();
+    else updateSelection();
     updateCatalogSelection();
   }
   if (fromCatalog) viewer.focus(id, { isolated: state.isolated !== null });
@@ -1335,6 +1362,8 @@ function updateSelection() {
     $('hideButtonLabel').textContent = hiddenNow ? 'Reafișează' : 'Ascunde';
     $('hideButton').querySelector('use').setAttribute('href', hiddenNow ? '#icon-eye' : '#icon-eye-off');
     $('ghostButton').setAttribute('aria-pressed', String(effectiveGhosted.has(entry.id) || isGhostedEntry(entry)));
+    $('spotlightButton').setAttribute('aria-pressed', String(spotlightActive));
+    $('spotlightButton').disabled = state.isolated !== null;
     $('stage').style.setProperty('--selection-bar-h', (selBar.offsetHeight || 60) + 'px');
   }
   viewer.setSelection(state.selected, state.isolated !== null, branches);
@@ -1535,6 +1564,13 @@ function addControls() {
   });
   $('hideButton').addEventListener('click', toggleHideSelected);
   $('ghostButton').addEventListener('click', toggleGhostSelected);
+  $('spotlightButton').addEventListener('click', toggleSpotlight);
+  $('fadeOthers').checked = fadeOnSearch();
+  $('fadeOthers').addEventListener('change', (event) => {
+    try { localStorage.setItem(FADE_KEY, event.target.checked ? '1' : '0'); } catch { /* private mode */ }
+    if (!event.target.checked && state.spotlight) toggleSpotlight();
+    else if (event.target.checked && state.selected && !state.spotlight) toggleSpotlight();
+  });
   $('undoButton').addEventListener('click', undo);
   $('peekHiddenButton').addEventListener('click', togglePeekHidden);
   $('showAllButton').addEventListener('click', showAllStructures);
@@ -1617,6 +1653,8 @@ function addControls() {
       toggleHideSelected();
     } else if (key === 'g' && state.selected) {
       toggleGhostSelected();
+    } else if (key === 'e' && state.selected) {
+      toggleSpotlight();
     } else if (key === 'i' && state.selected) {
       $('isolateButton').click();
     } else if (key === 'f') {

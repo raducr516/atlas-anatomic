@@ -384,6 +384,19 @@ def main() -> None:
         for m in mods:
             p = importlib.import_module(m).build(ctx)
             print(f'{m}: înlocuite {len(p.replace)}, scoase {len(p.remove)}, adăugate {len(p.add)}, actualizate {len(p.update)}')
+            # A long muscle can be moved by two zones at its two ends (latissimus dorsi: arm and pelvis).
+            # When both keep the original topology, their displacements are added; normals come from the
+            # module that moved the vertex more.
+            for sid in sorted(set(total.replace) & set(p.replace)):
+                orig = ctx.soup(sid)
+                (av, an), (bv, bn) = total.replace[sid], p.replace.pop(sid)
+                assert len(av) == len(bv) == len(orig), f'{m}: {sid} is rebuilt by two modules with different meshes'
+                da, db = np.asarray(av, 'f8') - orig, np.asarray(bv, 'f8') - orig
+                pick = (np.linalg.norm(db, axis=1) > np.linalg.norm(da, axis=1))[:, None]
+                normals = np.where(pick, to_i8(bn), to_i8(an))
+                total.replace[sid] = ((orig + da + db).astype('<f4'), normals)
+                both = int(((np.linalg.norm(da, axis=1) > 5e-4) & (np.linalg.norm(db, axis=1) > 5e-4)).sum())
+                print(f'  {sid}: deplasări compuse din două module ({both} vârfuri mutate de ambele)')
             total.merge(p, m)
         write(apply_patch(ctx, total), out)
         return

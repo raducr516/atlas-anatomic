@@ -2,7 +2,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/orbit-controls.js';
 import { categories, geometryBounds, sectionContours } from './atlas-data.mjs';
 import { SliceView } from './slice.mjs';
-import { AXIAL_KINDS, lightingChunk, materialFor, principalAxis, shadingChunk } from './materials.mjs';
+import { AXIAL_KINDS, KIND, fibreField, lightingChunk, materialFor, principalAxis, shadingChunk } from './materials.mjs';
 
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const views = {
@@ -14,7 +14,7 @@ const views = {
 const PALETTE_WIDTH = 256;
 const PICK_SIZE = 7;
 const ACCENT = new THREE.Color('#ffc46b');
-const AO_VERSION = 'ao-8';
+const AO_VERSION = 'ao-12';
 
 // quality presets: detail = procedural micro-structure, ratio = max device pixel ratio
 const QUALITY = {
@@ -85,8 +85,10 @@ const fragmentShade = /* glsl */ `
     if (cuttingPlane.xyz != vec3(0.0) && smoothSurface && dot(vNormal, vNormal) > 0.001 && dot(normalize(vNormal), faceNormal) < -0.2) cutInside = true;
 
     vec3 albedo = toLinear(definition.rgb);
-    vec4 shape = texelFetch(shapes, cell, 0);
-    Surface s = tissue(kind, vPosition, axis, shape, strength, albedo, rough);
+    vec4 shape = texelFetch(shapes, ivec2(cell.x * 8, cell.y), 0);
+    Surface s;
+    if (kind == 2) s = muscle(vPosition, transpose(mat3(viewMatrix)) * n, cell, axis, shape, strength, albedo, rough);
+    else s = tissue(kind, vPosition, axis, shape, strength, albedo, rough);
     float bumpScale = kind == 1 ? .00035 : kind == 2 ? .0006 : kind == 15 ? .00035 : kind == 14 ? .0005 : .0003;
     if (s.height != 0.0) n = bumpNormal(vView, n, s.height * bumpScale);
     vec3 worldN = transpose(mat3(viewMatrix)) * n;
@@ -166,6 +168,8 @@ const fragmentGhost = /* glsl */ `
   uniform sampler2D palette;
   uniform int chosen;
   uniform bool smoothSurface;
+  uniform bool shell;
+  uniform float shellOpacity;
   in vec3 vView;
   in vec3 vNormal;
   out vec4 shaded;
@@ -180,6 +184,19 @@ const fragmentGhost = /* glsl */ `
     if (dot(n, faceNormal) < 0.0) n = -n;
     vec3 worldN = transpose(mat3(viewMatrix)) * n;
     vec3 albedo = toLinear(definition.rgb);
+    if (shell) {
+      // context around a highlighted structure: only the nearest surface is drawn (depth pre-pass),
+      // pale and slightly desaturated, so the solid structure underneath reads through it
+      float grey = dot(albedo, vec3(.2126, .7152, .0722));
+      albedo = mix(albedo, vec3(grey), .22);
+      vec3 c = shadeSurface(n, worldN, albedo, .5, .5, .35, vec3(1.0, .75, .65), 1.0, 1.0);
+      float f = pow(1.0 - max(n.z, 0.0), 2.0);
+      if (hovered == vKey) c += vec3(.55, .78, .95) * (f * .7 + .08);
+      c *= exposure;
+      c = toneMode == 1 ? toneACES(c) : toneNeutral(c);
+      shaded = vec4(toSRGB(c), clamp(shellOpacity + f * .42, 0.0, .9));
+      return;
+    }
     bool isChosen = chosen == vKey || definition.a > .75;
     vec3 color = shadeSurface(n, worldN, albedo * (isChosen ? 1.12 : .95), .42, .65, .35, vec3(1.0, .75, .65), 1.0, 1.0);
     float nv = max(n.z, 0.0);
@@ -302,7 +319,8 @@ export class Viewer {
     const rows = Math.ceil(this.structures.length / PALETTE_WIDTH);
     const colors = new Uint8Array(PALETTE_WIDTH * rows * 4);
     const materialData = new Uint8Array(PALETTE_WIDTH * 2 * rows * 4);
-    const shapeData = new Float32Array(PALETTE_WIDTH * rows * 4);
+    // per structure 8 texels: centre + radius | fibre focus, mode | extent, tendon tips | thin direction | 16 tendon samples
+    const shapeData = new Float32Array(PALETTE_WIDTH * 8 * rows * 4);
     this.colors = colors;
     this.markedMembers = [];
     // organs split into parts (bladder): one shared pattern frame, so the fibres run on across the cuts
@@ -321,10 +339,12 @@ export class Viewer {
       colors[index * 4 + 2] = parseInt(color.slice(5, 7), 16);
       if (entry.count > 0) entry.bounds = geometryBounds(positions, entry.start, entry.count);
       const span = look.kind === 15 && entry.count > 0 ? organSpan.get(entry.sourceOrgan) : null;
-      const shape = entry.count > 0 && AXIAL_KINDS.has(look.kind)
-        ? (span ? principalAxis(positions, span[0], span[1] - span[0]) : principalAxis(positions, entry.start, entry.count)) : null;
+      const fibre = entry.count > 0 && look.kind === KIND.muscle ? fibreField(positions, entry.start, entry.count, entry) : null;
+      const shape = fibre || (entry.count > 0 && AXIAL_KINDS.has(look.kind)
+        ? (span ? principalAxis(positions, span[0], span[1] - span[0]) : principalAxis(positions, entry.start, entry.count)) : null);
       const axis = shape ? shape.axis : [0, 1, 0];
-      if (shape) shapeData.set([...shape.center, shape.radius], index * 4);
+      if (shape) shapeData.set([...shape.center, shape.radius], index * 32);
+      if (fibre) shapeData.set([...fibre.aux, fibre.mode, ...fibre.ext, ...fibre.thin, fibre.squeeze, ...fibre.profile], index * 32 + 4);
       const m = index * 8;
       materialData[m] = look.kind;
       materialData[m + 1] = Math.round(look.roughness * 255);
@@ -339,7 +359,7 @@ export class Viewer {
     palette.needsUpdate = true;
     const materialTexture = new THREE.DataTexture(materialData, PALETTE_WIDTH * 2, rows);
     materialTexture.needsUpdate = true;
-    const shapeTexture = new THREE.DataTexture(shapeData, PALETTE_WIDTH, rows, THREE.RGBAFormat, THREE.FloatType);
+    const shapeTexture = new THREE.DataTexture(shapeData, PALETTE_WIDTH * 8, rows, THREE.RGBAFormat, THREE.FloatType);
     shapeTexture.needsUpdate = true;
     const keyAttribute = new THREE.BufferAttribute(keys, 1);
     geometry.setAttribute('anatomyKey', keyAttribute);
@@ -362,6 +382,8 @@ export class Viewer {
       pixelWorld: { value: .001 },
       accent: { value: new THREE.Vector3(ACCENT.r, ACCENT.g, ACCENT.b) },
       exposure: { value: .86 },
+      shell: { value: false },
+      shellOpacity: { value: .42 },
       toneMode: { value: 0 },
     };
     this.material = new THREE.ShaderMaterial({
@@ -396,6 +418,16 @@ export class Viewer {
     this.ghostMesh.renderOrder = 1;
     this.ghostMesh.visible = false;
     this.scene.add(this.ghostMesh);
+    // depth-only pass for the context shell: after it, the colour pass keeps only the nearest ghost surface
+    this.ghostDepthMesh = new THREE.Mesh(this.ghostGeometry, new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader, fragmentShader: fragmentPick, side: THREE.FrontSide,
+      uniforms: { cuttingPlane: this.cutUniform, hasAO: this.uniforms.hasAO },
+      transparent: true, colorWrite: false, depthWrite: true, toneMapped: false,
+    }));
+    this.ghostDepthMesh.frustumCulled = false;
+    this.ghostDepthMesh.renderOrder = 4;
+    this.ghostDepthMesh.visible = false;
+    this.scene.add(this.ghostDepthMesh);
     this.ghostPickScene = new THREE.Scene();
     const ghostPickMesh = new THREE.Mesh(this.ghostGeometry, pickMaterial);
     ghostPickMesh.frustumCulled = false;
@@ -606,7 +638,8 @@ export class Viewer {
     return { frames: this.stats.frames, median: this.stats.median ?? null, ratio: this.stats.ratio, quality: this.qualityName, ao: this.uniforms.hasAO.value };
   }
 
-  setVisible(rows, ghostSet = null) {
+  /** shell: the ghosted rows are context around a highlighted structure (nearest surface only). */
+  setVisible(rows, ghostSet = null, shell = false) {
     this.visible = rows;
     this.ghostSet = ghostSet;
     const solidRows = ghostSet?.size ? rows.filter((r) => !ghostSet.has(r.id)) : rows;
@@ -642,6 +675,10 @@ export class Viewer {
     }
     this.ghostGeometry.setDrawRange(0, gIndex);
     this.ghostMesh.visible = gIndex > 0;
+    this.uniforms.shell.value = shell;
+    this.ghostDepthMesh.visible = shell && gIndex > 0;
+    // the outline of the highlighted structure (orders 2-3) has to be drawn before the shell hides it
+    this.ghostMesh.renderOrder = shell ? 5 : 1;
 
     this.sectionDirty ||= this.clip.axis >= 0;
     this.updateOutline();

@@ -14,7 +14,7 @@ export const KIND = {
 const KIND_PARAMS = {
   [KIND.organ]:   [.36, .75, .45, .55],
   [KIND.bone]:    [.62, .45, .30, 1.0],
-  [KIND.muscle]:  [.48, .62, .40, 1.0],
+  [KIND.muscle]:  [.40, .72, .46, 1.0],
   [KIND.tendon]:  [.30, .85, .25, .70],
   [KIND.vessel]:  [.26, .90, .35, .35],
   [KIND.nerve]:   [.40, .65, .30, .80],
@@ -126,6 +126,9 @@ function organRule(name, source) {
 
 function hex(color) { return color.toLowerCase(); }
 
+// skeletal muscle: warm orange-red belly (the tendinous parts are whitened in the shader)
+const MUSCLE_COLOR = '#b34a36';
+
 /** Display colour + shading parameters for one catalog structure. */
 export function materialFor(structure, fallbackColor = '#c8a8a0') {
   const category = structure.category;
@@ -140,7 +143,7 @@ export function materialFor(structure, fallbackColor = '#c8a8a0') {
   } else if (category === 'muscle') {
     if (/tendon|aponeuros|retinacul|tendinous|central tendon|iliotibial tract/.test(name)) { color = '#e4dccd'; kind = KIND.tendon; }
     else if (/heart|cardiac|myocard/.test(name)) { color = '#9e3a36'; kind = KIND.muscle; }
-    else { color = '#8a3432'; kind = KIND.muscle; }
+    else { color = MUSCLE_COLOR; kind = KIND.muscle; }
   } else if (category === 'vessel') {
     const vein = structure.subtype === 'vein' || system === 'venous';
     color = vein ? '#3a63c4' : '#d1282f'; kind = KIND.vessel;
@@ -214,6 +217,275 @@ export function principalAxis(positions, start, count) {
     radius += Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along));
   }
   return { axis: a, center: [mx, my, mz], radius: Math.max(radius / n, .001) };
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Fibre field of a muscle: which way its fibres run and where it is tendinous.
+
+/** Eigenvectors of a symmetric 3x3 matrix (Jacobi), sorted by decreasing eigenvalue. */
+function eigenSym3(m) {
+  const a = [[m[0], m[1], m[2]], [m[1], m[3], m[4]], [m[2], m[4], m[5]]];
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 12; sweep++) {
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[p][q]) < 1e-18) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+      for (let k = 0; k < 3; k++) {
+        const akp = a[k][p], akq = a[k][q];
+        a[k][p] = c * akp - sn * akq; a[k][q] = sn * akp + c * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p][k], aqk = a[q][k];
+        a[p][k] = c * apk - sn * aqk; a[q][k] = sn * apk + c * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = v[k][p], vkq = v[k][q];
+        v[k][p] = c * vkp - sn * vkq; v[k][q] = sn * vkp + c * vkq;
+      }
+    }
+  }
+  return [0, 1, 2].map((i) => ({ value: a[i][i], vector: [v[0][i], v[1][i], v[2][i]] })).sort((x, y) => y.value - x.value);
+}
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+const BINS = 16;
+// broad sheets whose longest direction is not their fibre direction
+const FIBRE_AXIS = [
+  [/frontalis|occipitalis|procerus/, [0, 1, 0]],
+];
+
+// muscles whose ends are not whitened (sphincters, sheets inserting into skin or raphes, multi-part groups)
+const NO_TENDON = /orbicularis|sphincter|papillary|ciliary|pupillae|constrictor|coccygeus|puborectalis|pubo-analis|mylohyoid|bucinator|platysma|intercostal|abdominal oblique|transvers|uvulae|stapedius|arytenoid|cricothyroid|thyro-|vocalis|glossus|muscle of tongue|perineal|bulbospongiosus|ischiocavernosus|cremaster|rotatores|interspinales|intertransversarii|levatores|multifidus|interossei|lumbrical|diaphragm|frontalis|occipitalis|auricularis|procerus|nasalis|mentalis|risorius|corrugator|depressor|levator (labii|anguli|nasolabialis|palpebrae|veli)|tensor veli|pterygoid|masseter|rect(us|i) (muscle|inferior|superior|medial|lateral)|oblique muscle$|^(inferior|superior|medial|lateral) (rectus|oblique)/;
+
+/**
+ * Triangles of a structure, reduced to centroid + area vector (at most ~6000 samples).
+ * The area vector (half the cross product) points along the outward face normal.
+ */
+function sampleTriangles(positions, start, count) {
+  const tris = Math.floor(count / 3);
+  const step = Math.max(1, Math.floor(tris / 6000));
+  const n = Math.ceil(tris / step);
+  const c = new Float32Array(n * 3), av = new Float32Array(n * 3);
+  let k = 0;
+  for (let t = 0; t < tris; t += step, k++) {
+    const i = (start + t * 3) * 3;
+    const ax = positions[i], ay = positions[i + 1], az = positions[i + 2];
+    const bx = positions[i + 3] - ax, by = positions[i + 4] - ay, bz = positions[i + 5] - az;
+    const cx = positions[i + 6] - ax, cy = positions[i + 7] - ay, cz = positions[i + 8] - az;
+    c[k * 3] = ax + (bx + cx) / 3; c[k * 3 + 1] = ay + (by + cy) / 3; c[k * 3 + 2] = az + (bz + cz) / 3;
+    av[k * 3] = (by * cz - bz * cy) * .5; av[k * 3 + 1] = (bz * cx - bx * cz) * .5; av[k * 3 + 2] = (bx * cy - by * cx) * .5;
+  }
+  return { n: k, c, av };
+}
+
+/** Cross-section along an axis: per bin the area-weighted centroid, lateral spread and enclosed area. */
+function axisProfile(sample, center, axis) {
+  const { n, c, av } = sample;
+  const proj = new Float32Array(n);
+  for (let k = 0; k < n; k++) proj[k] = (c[k * 3] - center[0]) * axis[0] + (c[k * 3 + 1] - center[1]) * axis[1] + (c[k * 3 + 2] - center[2]) * axis[2];
+  const sorted = Float32Array.from(proj).sort();
+  const lo = sorted[Math.floor(n * .01)], hi = sorted[Math.min(n - 1, Math.ceil(n * .99))];
+  const len = Math.max(hi - lo, 1e-6);
+  const weight = new Float64Array(BINS), cen = new Float64Array(BINS * 3), spread = new Float64Array(BINS), volume = new Float64Array(BINS);
+  const bin = new Int8Array(n), area = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const b = Math.min(BINS - 1, Math.max(0, Math.floor((proj[k] - lo) / len * BINS)));
+    const a = Math.hypot(av[k * 3], av[k * 3 + 1], av[k * 3 + 2]);
+    bin[k] = b; area[k] = a; weight[b] += a;
+    for (let j = 0; j < 3; j++) cen[b * 3 + j] += c[k * 3 + j] * a;
+  }
+  for (let b = 0; b < BINS; b++) if (weight[b] > 0) for (let j = 0; j < 3; j++) cen[b * 3 + j] /= weight[b];
+  for (let k = 0; k < n; k++) {
+    const b = bin[k];
+    const r = [c[k * 3] - cen[b * 3], c[k * 3 + 1] - cen[b * 3 + 1], c[k * 3 + 2] - cen[b * 3 + 2]];
+    const along = dot3(r, axis);
+    const rp = [r[0] - along * axis[0], r[1] - along * axis[1], r[2] - along * axis[2]];
+    spread[b] += dot3(rp, rp) * area[k];
+    // divergence theorem in the cross-section plane: area = ½ ∮ r·n dl
+    volume[b] += .5 * (rp[0] * av[k * 3] + rp[1] * av[k * 3 + 1] + rp[2] * av[k * 3 + 2]);
+  }
+  const width = Array.from(spread, (v, b) => (weight[b] > 0 ? Math.sqrt(v / weight[b]) : 0));
+  return { lo, hi, len, weight, cen, width, volume };
+}
+
+/** Does the lateral spread grow steadily from one end to the other (a fan)? */
+function taper(profile) {
+  const xs = [], ys = [];
+  for (let b = 0; b < BINS; b++) if (profile.weight[b] > 0) { xs.push(b + .5); ys.push(profile.width[b]); }
+  if (xs.length < 6) return null;
+  const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < xs.length; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+  if (syy < 1e-12) return null;
+  const slope = sxy / sxx, r2 = sxy * sxy / (sxx * syy);
+  const atLo = my + slope * (xs[0] - mx), atHi = my + slope * (xs[xs.length - 1] - mx);
+  const narrow = Math.min(atLo, atHi), wide = Math.max(atLo, atHi);
+  const ratio = narrow <= 0 ? 9 : Math.min(9, wide / narrow);
+  // bin coordinate where the fitted width reaches zero
+  const zero = mx - my / slope;
+  return { r2, ratio, narrowAtLo: slope > 0, zero, first: xs[0], last: xs[xs.length - 1] };
+}
+
+/**
+ * Fibre field of one muscle. mode 0: parallel to `axis`; 1: radiating from `aux` (fan);
+ * 2: winding around `axis` through `center` at a pitch (obliques, intercostals); 3: closed ring (sphincters).
+ * `profile`: 16 samples of "how tendinous" along the axis between lo and hi; tips: whitened lengths at both ends.
+ */
+export function fibreField(positions, start, count, structure) {
+  const name = String(structure.english || structure.name || '').toLowerCase();
+  const isMuscle = structure.category === 'muscle';
+  const sample = sampleTriangles(positions, start, count);
+  const field = { mode: 0, axis: [0, 1, 0], center: [0, 0, 0], radius: .01, aux: [0, 0, 0], ext: [0, 0, 0, 0], thin: [0, 0, 1], squeeze: 1, profile: new Float32Array(BINS) };
+  if (sample.n < 4) return field;
+  const { n, c, av } = sample;
+  let total = 0; const center = [0, 0, 0]; const areaSum = [0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const a = Math.hypot(av[k * 3], av[k * 3 + 1], av[k * 3 + 2]);
+    total += a;
+    for (let j = 0; j < 3; j++) { center[j] += c[k * 3 + j] * a; areaSum[j] += av[k * 3 + j]; }
+  }
+  if (!(total > 0)) return field;
+  for (let j = 0; j < 3; j++) center[j] /= total;
+  const cov = [0, 0, 0, 0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const a = Math.hypot(av[k * 3], av[k * 3 + 1], av[k * 3 + 2]);
+    const x = c[k * 3] - center[0], y = c[k * 3 + 1] - center[1], z = c[k * 3 + 2] - center[2];
+    cov[0] += a * x * x; cov[1] += a * x * y; cov[2] += a * x * z; cov[3] += a * y * y; cov[4] += a * y * z; cov[5] += a * z * z;
+  }
+  const eig = eigenSym3(cov.map((v) => v / total));
+  field.center = center;
+  field.axis = unit3(eig[0].vector);
+  const meanRadius = (axis, origin) => {
+    let sum = 0;
+    for (let k = 0; k < n; k++) {
+      const d = [c[k * 3] - origin[0], c[k * 3 + 1] - origin[1], c[k * 3 + 2] - origin[2]];
+      const along = dot3(d, axis);
+      sum += Math.sqrt(Math.max(0, dot3(d, d) - along * along)) * Math.hypot(av[k * 3], av[k * 3 + 1], av[k * 3 + 2]);
+    }
+    return Math.max(sum / total, .001);
+  };
+  field.radius = meanRadius(field.axis, center);
+  // thinnest direction of the muscle, made perpendicular to the fibre axis
+  const setThin = () => {
+    const e3 = eig[2].vector, along = dot3(e3, field.axis);
+    let t = [e3[0] - along * field.axis[0], e3[1] - along * field.axis[1], e3[2] - along * field.axis[2]];
+    if (Math.hypot(...t) < .2) { const e2 = eig[1].vector, al = dot3(e2, field.axis); t = [e2[0] - al * field.axis[0], e2[1] - al * field.axis[1], e2[2] - al * field.axis[2]]; }
+    field.thin = unit3(t);
+  };
+  setThin();
+
+  // --- fibres that wind around an axis ---
+  const wind = (axis, origin, pitchDeg, ring) => {
+    const d = [center[0] - origin[0], center[1] - origin[1], center[2] - origin[2]];
+    const along = dot3(d, axis);
+    let u = [d[0] - along * axis[0], d[1] - along * axis[1], d[2] - along * axis[2]];
+    if (Math.hypot(...u) < 1e-4) u = Math.abs(axis[1]) < .9 ? [axis[2], 0, -axis[0]] : [0, axis[2], -axis[1]];
+    u = unit3(u);
+    const w = [axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0]];
+    // the pitch is given for an arc coordinate that grows towards anterior
+    const pitch = (w[2] < 0 ? -pitchDeg : pitchDeg) * Math.PI / 180;
+    field.mode = ring ? 3 : 2;
+    field.axis = axis; field.center = origin; field.aux = u;
+    field.radius = meanRadius(axis, origin);
+    field.ext = [Math.cos(pitch), Math.sin(pitch), 0, 0];
+    return field;
+  };
+  const bounds = structure.bounds;
+  const trunkAxis = () => [0, center[1], bounds ? (bounds.min[2] + bounds.max[2]) / 2 : center[2]];
+  if (/orbicularis|sphincter/.test(name)) {
+    // a flat ring turns around its thinnest direction, a sleeve (sphincter) around its longest
+    const sleeve = /sphincter/.test(name) && eig[0].value > eig[1].value * 3.5;
+    wind(unit3(eig[sleeve ? 0 : 2].vector), center, 0, true);
+    if (!sleeve) {
+      // oval ring (mouth, eyelids): squeeze the long direction so the fibres follow the oval
+      field.thin = unit3(eig[0].vector);
+      field.squeeze = Math.min(1, Math.max(.35, Math.sqrt(eig[1].value / eig[0].value)));
+    }
+    return field;
+  }
+  if (isMuscle && /external intercostal|external abdominal oblique/.test(name)) return wind([0, 1, 0], trunkAxis(), /intercostal/.test(name) ? -58 : -42, false);
+  if (isMuscle && /(internal|innermost) intercostal|internal abdominal oblique/.test(name)) return wind([0, 1, 0], trunkAxis(), /intercostal/.test(name) ? 58 : 42, false);
+  if (isMuscle && /transversus abdominis|transversus thoracis|pharyngeal constrictor/.test(name)) return wind([0, 1, 0], trunkAxis(), 0, false);
+
+  // --- fan or parallel ---
+  const fixed = isMuscle && FIBRE_AXIS.find(([rule]) => rule.test(name));
+  if (fixed) {
+    // known fibre direction of a broad sheet, laid into the sheet
+    const e3 = eig[2].vector, v = fixed[1], off = dot3(v, e3);
+    field.axis = unit3([v[0] - off * e3[0], v[1] - off * e3[1], v[2] - off * e3[2]]);
+    field.radius = meanRadius(field.axis, center);
+    setThin();
+  }
+  let profile = axisProfile(sample, center, field.axis);
+  if (isMuscle && /diaphragm/.test(name) && bounds) {
+    // fibres run from the central tendon (top of the dome) down to the ribs and spine
+    field.mode = 1; field.axis = [0, -1, 0];
+    field.aux = [center[0], bounds.max[1] + .01, center[2]];
+    field.radius = Math.max(.02, field.aux[1] - center[1]);
+    profile = axisProfile(sample, center, field.axis);
+    field.ext = [profile.lo, profile.hi, profile.len * .2, 0];
+    field.thin = [0, 0, 1];
+    return field;
+  }
+  if (isMuscle && !fixed && profile.len > .03) {
+    let best = null;
+    const candidates = [field.axis];
+    if (eig[1].value > eig[0].value * .22) candidates.push(unit3(eig[1].vector));
+    for (const axis of candidates) {
+      const prof = axis === field.axis ? profile : axisProfile(sample, center, axis);
+      const t = taper(prof);
+      if (!t || t.r2 < .72 || t.ratio < 2.3) continue;
+      const score = t.r2 * Math.min(t.ratio, 6);
+      if (!best || score > best.score) best = { score, axis, prof, t };
+    }
+    if (best) {
+      const { prof, t } = best;
+      const binLen = prof.len / BINS;
+      const end = t.narrowAtLo ? t.first : t.last;
+      const beyond = Math.abs(t.zero - end) * binLen;
+      const reach = Math.min(prof.len * 2, Math.max(prof.len * .12, Number.isFinite(beyond) ? beyond : prof.len));
+      // centroid of the narrow end, pushed outwards along the axis
+      const order = [...Array(BINS).keys()].filter((b) => prof.weight[b] > 0);
+      const pick = t.narrowAtLo ? order.slice(0, 2) : order.slice(-2);
+      const tip = [0, 1, 2].map((j) => pick.reduce((sum, b) => sum + prof.cen[b * 3 + j], 0) / pick.length);
+      const out = t.narrowAtLo ? -1 : 1;
+      const focus = tip.map((v, j) => v + best.axis[j] * out * reach);
+      field.mode = 1;
+      field.aux = focus;
+      field.axis = unit3([center[0] - focus[0], center[1] - focus[1], center[2] - focus[2]]);
+      field.radius = Math.max(.005, Math.hypot(center[0] - focus[0], center[1] - focus[1], center[2] - focus[2]));
+      profile = axisProfile(sample, center, field.axis);
+      setThin();
+    }
+  }
+  field.ext = [profile.lo, profile.hi, 0, 0];
+  if (!isMuscle || NO_TENDON.test(name)) return field;
+
+  // --- tendinous parts: where the muscle gets thin towards an end ---
+  const closed = Math.hypot(...areaSum) < total * .06;
+  const volume = profile.volume.reduce((a, b) => a + b, 0);
+  if (closed && Math.abs(volume) > 1e-9) {
+    const sign = Math.sign(volume);
+    const binLen = profile.len / BINS;
+    let d = Array.from(profile.volume, (v) => Math.sqrt(Math.max(0, v * sign / binLen)));
+    d = d.map((v, i) => (d[Math.max(0, i - 1)] + 2 * v + d[Math.min(BINS - 1, i + 1)]) / 4);
+    const peak = d.indexOf(Math.max(...d));
+    if (d[peak] > 0) {
+      // only what stays thin all the way to the end counts (no white band across a belly)
+      const envelope = d.slice();
+      for (let i = 1; i <= peak; i++) envelope[i] = Math.max(envelope[i], envelope[i - 1]);
+      for (let i = BINS - 2; i >= peak; i--) envelope[i] = Math.max(envelope[i], envelope[i + 1]);
+      for (let i = 0; i < BINS; i++) field.profile[i] = smooth(.55, .27, envelope[i] / d[peak]);
+    }
+  }
+  const tipLength = Math.min(.012, Math.max(.002, profile.len * .05));
+  field.ext[2] = tipLength; field.ext[3] = tipLength;
+  return field;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -423,6 +695,106 @@ export const shadingChunk = /* glsl */ `
       s.albedo *= 1.0 + (m - .5) * .08;
       s.height = (m - .5) * .15 * lod(1.0 / 500.0) * detail;
     }
+    return s;
+  }
+
+  // muscle fibres: streaks that are long in 'along' and fine in 'across' (both in metres)
+  vec4 fibres(float along, float across, float spread) {
+    float l1 = lod(.0042 * spread), l2 = lod(.0013 * spread), l3 = lod(.00045 * spread) * detail;
+    float n1 = vnoise(vec3(along * 9.0, across * 240.0, 3.0));
+    float n2 = vnoise(vec3(along * 20.0, across * 780.0, 17.0));
+    float n3 = vnoise(vec3(along * 45.0, across * 2200.0, 41.0));
+    float groove = (1.0 - smoothstep(.0, .3, abs(n1 - .5) * 2.0)) * l1;   // soft seams between fascicles
+    float streak = pow(1.0 - abs(n2 - .5) * 2.0, 2.2) * l2;               // pale fibre lines
+    return vec4(mix(.5, n1, l1), streak, (n3 - .5) * l3, groove);
+  }
+  // two projections around the fibre direction, weighted by how well each lies in the surface
+  vec4 fibrePair(float along, vec2 across, vec2 weight, float spread) {
+    vec4 f = vec4(0.0);
+    if (weight.x > .02) f += fibres(along, across.x, spread) * weight.x;
+    if (weight.y > .02) f += fibres(along, across.y + .37, spread) * weight.y;
+    return f;
+  }
+  float tendonSample(ivec2 cell, int i) {
+    return texelFetch(shapes, ivec2(cell.x * 8 + 4 + (i >> 2), cell.y), 0)[i & 3];
+  }
+
+  // skeletal muscle: orange-red fascicles with pale fibre lines, white where the muscle is tendinous.
+  // N: surface normal in object space
+  Surface muscle(vec3 p, vec3 N, ivec2 cell, vec3 axis, vec4 shape, float strength, vec3 albedo, float rough) {
+    Surface s = Surface(albedo, 0.0, rough, 1.0);
+    vec4 aux = texelFetch(shapes, ivec2(cell.x * 8 + 1, cell.y), 0);
+    vec4 ext = texelFetch(shapes, ivec2(cell.x * 8 + 2, cell.y), 0);
+    vec3 thin = texelFetch(shapes, ivec2(cell.x * 8 + 3, cell.y), 0).xyz;  // thinnest direction, ⟂ axis
+    int mode = int(aux.w + .5);
+    vec3 side = cross(axis, thin);
+    float along, along2 = 0.0, seam = 0.0, spread = 1.0;
+    vec2 across, weight;
+    if (mode == 1) {
+      // fan: fibres radiate from the focus
+      vec3 d = p - aux.xyz;
+      float r = max(length(d), 1e-4);
+      float da = dot(d, axis);
+      along = r;
+      across = vec2(atan(dot(d, side), da), atan(dot(d, thin), da)) * shape.w;
+      weight = vec2(1.0 - pow(dot(N, side), 2.0), 1.0 - pow(dot(N, thin), 2.0));
+      spread = clamp(r / shape.w, .3, 3.0);
+    } else if (mode >= 2) {
+      // fibres winding around the axis at a pitch (ext.xy = cos, sin)
+      vec3 d = p - shape.xyz;
+      float h = dot(d, axis);
+      vec3 rv = d - h * axis;
+      vec4 oval = texelFetch(shapes, ivec2(cell.x * 8 + 3, cell.y), 0);
+      if (mode == 3 && oval.w < 1.0) rv -= (1.0 - oval.w) * dot(rv, oval.xyz) * oval.xyz;
+      float rho = max(length(rv), 1e-4);
+      float theta = atan(dot(rv, cross(axis, aux.xyz)), dot(rv, aux.xyz));
+      float arc = theta * shape.w;
+      along = arc * ext.x + h * ext.y;
+      across = vec2(h * ext.x - arc * ext.y, rho);
+      weight = mode == 3 ? vec2(1.0 - pow(dot(N, axis), 2.0), 1.0 - pow(dot(N, rv / rho), 2.0)) : vec2(1.0, 0.0);
+      if (mode == 3) {
+        // closed ring: blend across the seam of the angle so the fibres run on
+        seam = smoothstep(2.3, 3.14159, abs(theta)) * .5;
+        along2 = along - sign(theta) * 6.2831853 * shape.w;
+      }
+    } else {
+      along = dot(p, axis);
+      across = vec2(dot(p, side), dot(p, thin));
+      weight = vec2(1.0 - pow(dot(N, side), 2.0), 1.0 - pow(dot(N, thin), 2.0));
+    }
+    weight = pow(max(weight, 0.0), vec2(4.0));
+    weight /= max(weight.x + weight.y, 1e-4);
+    vec4 f = vec4(.5, 0.0, 0.0, 0.0);
+    if (detail > 0.0 && strength > 0.0) {
+      f = fibrePair(along, across, weight, spread);
+      if (seam > 0.0) f = mix(f, fibrePair(along2, across, weight, spread), seam);
+    }
+
+    vec3 base = albedo * (1.0 + (f.x - .5) * .30 * strength);
+    base = mix(base, base * vec3(1.06, .82, .76), smoothstep(.45, .85, f.x) * .4 * strength);
+    base = mix(base, vec3(.92, .55, .42), f.y * .5 * strength);
+    base *= (1.0 - f.w * .13 * strength) * (1.0 + f.z * .3);
+    float height = (-f.w * .55 + f.y * .45 + f.z * .5 + (f.x - .5) * .5) * strength;
+
+    // tendon: read the profile along the axis; the junction is jagged along the fibres
+    float tend = 0.0;
+    if (mode < 2 && ext.y > ext.x) {
+      float a = dot(p - shape.xyz, axis);
+      float len = ext.y - ext.x;
+      float jit = dot(vec2(vnoise(vec3(along * 3.0, across.x * 170.0, 7.0)), vnoise(vec3(along * 3.0, across.y * 170.0, 9.0))), weight) - .5 + (f.y - .25) * .5;
+      float t = clamp((a - ext.x) / len + jit * .07, 0.0, 1.0);
+      float x = clamp(t * 16.0 - .5, 0.0, 15.0);
+      int i0 = int(floor(x));
+      tend = mix(tendonSample(cell, i0), tendonSample(cell, min(i0 + 1, 15)), fract(x));
+      if (ext.z > 0.0) tend = max(tend, 1.0 - smoothstep(0.0, 1.0, (a - ext.x) / ext.z + jit * 1.2 - .2));
+      if (ext.w > 0.0) tend = max(tend, 1.0 - smoothstep(0.0, 1.0, (ext.y - a) / ext.w + jit * 1.2 - .2));
+      tend = smoothstep(.3, .72, tend);
+    }
+    vec3 tendon = vec3(.80, .74, .62) * (1.0 + (f.x - .5) * .14 - f.w * .12 + f.y * .1);
+    s.albedo = mix(base, tendon, tend);
+    s.height = mix(height, height * .45, tend);
+    s.rough = mix(rough + f.w * .12 - f.y * .05, .3, tend);
+    s.cavity = 1.0 - f.w * .25 * strength * (1.0 - tend * .6);
     return s;
   }
 `;

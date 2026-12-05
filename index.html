@@ -46,6 +46,7 @@
     <symbol id="icon-micro" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="2.2"/><circle cx="15" cy="14.5" r="1.6"/><path d="M13.5 8.5h.01 M8.5 15h.01"/></symbol>
     <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
     <symbol id="icon-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16 M9.9 5.8A9.6 9.6 0 0 1 12 5.5C18 5.5 21.5 12 21.5 12a16 16 0 0 1-2.6 3.4 M6.3 7.4A15.8 15.8 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.2-1"/></symbol>
+    <symbol id="icon-spotlight" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.2" stroke-dasharray="3 2.7"/></symbol>
     <symbol id="icon-ghost" viewBox="0 0 24 24"><path d="M12 4a7 7 0 0 0-7 7v8l2.3-1.8L9.7 19 12 17.2 14.3 19l2.4-1.8L19 19v-8a7 7 0 0 0-7-7Z" stroke-dasharray="3 2.2"/><circle cx="9.5" cy="11" r="1"/><circle cx="14.5" cy="11" r="1"/></symbol>
     <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     <symbol id="icon-preset" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 9.5h8 M8 13.5h5"/></symbol>
@@ -132,6 +133,7 @@
               <button type="button" class="selection-btn mobile-info-btn" id="jumpInfoButton" title="Mergi la fișa descriptivă"><svg class="icon" aria-hidden="true"><use href="#icon-sheet"/></svg><span>Fișă</span></button>
               <button type="button" class="selection-btn" id="hideButton" title="Ascunde structura selectată (H)"><svg class="icon" aria-hidden="true"><use href="#icon-eye-off"/></svg><span id="hideButtonLabel">Ascunde</span></button>
               <button type="button" class="selection-btn" id="ghostButton" aria-pressed="false" title="Estompează structura — transparent / fantomă (G)"><svg class="icon" aria-hidden="true"><use href="#icon-ghost"/></svg><span>Estompează</span></button>
+              <button type="button" class="selection-btn" id="spotlightButton" aria-pressed="false" title="Evidențiază: estompează celelalte structuri, ca aceasta să iasă în evidență (E)"><svg class="icon" aria-hidden="true"><use href="#icon-spotlight"/></svg><span>Evidențiază</span></button>
               <button type="button" class="selection-isolate" id="isolateButton" title="Izolează structura selectată (I)">Izolează</button>
               <button type="button" class="icon-only" id="clearButton" title="Șterge selecția (Esc)" aria-label="Șterge selecția"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
             </div>
@@ -191,6 +193,7 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
           <input type="search" id="structureSearch" placeholder="Caută o structură…" autocomplete="off" spellcheck="false" disabled>
         </form>
+        <label class="search-option" for="fadeOthers"><input type="checkbox" id="fadeOthers" checked><span>Estompează celelalte structuri la căutare</span></label>
       </div>
       <section id="infoPanel" class="info" aria-labelledby="infoName" aria-live="polite" hidden></section>
       <section class="results" aria-labelledby="resultsHeading">
@@ -215,13 +218,13 @@
     </div>
     <dl>
       <dt>Rotește și deplasează</dt><dd>Trage cu un deget pentru a roti. Mișcă două degete împreună pentru a deplasa modelul și apropie-le sau depărtează-le pentru a schimba mărirea. Butonul Deplasare activează mutarea cu un deget.</dd>
-      <dt>Selectează, ascunde și estompează</dt><dd>Atinge modelul sau caută în catalog. Folosește Ascunde pentru a îndepărta un strat superficial, Estompează pentru a-l face transparent (poți selecta direct structurile profunde prin el), Izolează pentru studiu individual, Arată ascunsele pentru revizuire și Undo pentru revenire.</dd>
+      <dt>Selectează, ascunde și estompează</dt><dd>Atinge modelul sau caută în catalog. Folosește Ascunde pentru a îndepărta un strat superficial, Estompează pentru a-l face transparent (poți selecta direct structurile profunde prin el), Evidențiază pentru a estompa toate celelalte structuri în jurul celei selectate, Izolează pentru studiu individual, Arată ascunsele pentru revizuire și Undo pentru revenire.</dd>
       <dt>Origini, inserții și ramuri</dt><dd>La selectarea unui mușchi poți evidenția pe os zonele de origine (roșu) și inserție (albastru), iar nervii și vasele din fișă sunt legături directe. La selectarea unui vas sau nerv poți evidenția ramurile sale, iar pe oase reperele anatomice.</dd>
       <dt>Sisteme, regiuni și planșe presetate</dt><dd>Bara de sisteme pornește sau oprește fiecare sistem, iar − și + schimbă stratul. Alege o regiune sau o vedere din Vederi presetate pentru a deschide direct sistemele, straturile și unghiul camerei potrivite. Pentru structura microscopică a țesuturilor, deschide Histologie 3D din antet.</dd>
-      <dt>Căutare</dt><dd>Caută după numele românesc, latin sau englez. Dacă structura găsită este ascunsă, atlasul pornește sistemul ei și urcă nivelul cât e nevoie ca să o arate.</dd>
+      <dt>Căutare</dt><dd>Caută după numele românesc, latin sau englez. Dacă structura găsită este ascunsă, atlasul pornește sistemul ei și urcă nivelul cât e nevoie ca să o arate. Cu opțiunea „Estompează celelalte structuri la căutare” bifată, structura găsită rămâne opacă, iar restul devine translucid, cât să-i vezi poziția.</dd>
       <dt>Secțiuni</dt><dd>Alege planul (Axial, Sagital, Coronal) și deplasează-l prin model cu glisorul. Folosește ținta pentru vederea perpendiculară și săgețile pentru a inversa partea păstrată. Linia deschisă la culoare urmărește intersecția modelului cu planul. În Felie 2D, contururile închise sunt umplute în culoarea structurii.</dd>
       <dt>Adnotare pe ecran și export PNG</dt><dd>Butonul Creion (sau tasta D) activează desenul direct peste scena 3D, cu suport pentru presiunea Apple Pencil, patru culori anatomice și gumă. Butonul de descărcare salvează planșa curentă împreună cu adnotările ca imagine PNG pentru notițe.</dd>
-      <dt>Scurtături de tastatură</dt><dd>Apasă / sau Ctrl+K pentru căutare, H pentru ascundere, G pentru estompare, I pentru izolare, F pentru încadrare, D pentru creion, 1–4 pentru vederile standard, Ctrl+Z pentru Undo și Esc pentru deselectare.</dd>
+      <dt>Scurtături de tastatură</dt><dd>Apasă / sau Ctrl+K pentru căutare, H pentru ascundere, G pentru estompare, E pentru evidențiere, I pentru izolare, F pentru încadrare, D pentru creion, 1–4 pentru vederile standard, Ctrl+Z pentru Undo și Esc pentru deselectare.</dd>
     </dl>
     <p>Descrierile sunt redactate original, după informațiile din Frank H. Netter, <i>Atlas de anatomie a omului</i>, ediția a 3-a. Numerele de planșă te trimit la atlasul tipărit.</p>
     <p id="modelSource">Modelul masculin folosește datele anatomice Z-Anatomy.</p>

@@ -145,6 +145,11 @@ def ctx_mesh(ctx: Ctx, ids: list[str]) -> tuple[np.ndarray, np.ndarray]:
 
 # ---------------------------------------------------------------- joint tools
 
+def igl_dist(P: np.ndarray, V: np.ndarray, F: np.ndarray) -> np.ndarray:
+    import igl
+    return igl.point_mesh_squared_distance(np.asarray(P, 'f8'), np.asarray(V, 'f8'), np.asarray(F, np.int64))[0]
+
+
 def signed(P: np.ndarray, V: np.ndarray, F: np.ndarray, patch: bool = False):
     """Signed distance (outside > 0), closest points and outward normals at them. `patch`: V, F is a piece
     of a closed surface (the skin around a bone): sign from the pseudo-normal of the closest point."""
@@ -232,14 +237,21 @@ def slide_clear(V: np.ndarray, F: np.ndarray, prev: tuple, axis: np.ndarray, gap
 
 def fit_between(V: np.ndarray, F: np.ndarray, prev: tuple, skin: tuple, gap: float = 0.0009,
                 margin: float = 0.0008) -> np.ndarray:
-    """Seat a phalanx after `prev` without bending it: slide it along its axis (<= 3 mm), then shrink it
-    uniformly about its tip while it still overlaps `prev`, then about its base while it leaves the skin;
-    only what is left (< ~1 mm) is cleared by a local deformation."""
+    """Seat a phalanx after `prev` without bending it: slide it along its axis (<= 3 mm); while it still
+    overlaps `prev`, shorten it along its axis (about its tip); while it leaves the skin, shorten it about its
+    base (down to 85 %), then thin its section (down to 85 %): the bone keeps its length/thickness logic
+    instead of shrinking as a whole. Only what is left (< ~1 mm) is cleared by a local deformation."""
     axis = own_axis(V, V.mean(0) - prev[0].mean(0))
     V = slide_clear(V, F, prev, axis, gap, limit=0.003)
+    V = slide_close(V, F, prev, axis, gap + 0.0004)          # and not farther than ~1.3 mm either
     h = (V - V.mean(0)) @ axis
     tip, base = V[h > np.quantile(h, 0.97)].mean(0), V[h < np.quantile(h, 0.03)].mean(0)
     sk = skin_patch(skin, V, 0.01)
+
+    def scale(W, origin, along, across):
+        r = W - origin
+        a = (r @ axis)[:, None] * axis
+        return origin + along * a + across * (r - a)
 
     def overlap(W):
         return min(signed(W, *prev)[0].min(), signed(prev[0], W, F)[0].min()) < gap
@@ -247,13 +259,39 @@ def fit_between(V: np.ndarray, F: np.ndarray, prev: tuple, skin: tuple, gap: flo
     for _ in range(8):
         if not overlap(V):
             break
-        V = tip + 0.97 * (V - tip)
-    for _ in range(8):
+        V = scale(V, tip, 0.97, 1.0)
+    for along, across in [(1.0, 0.97)] * 5 + [(0.97, 1.0)] * 5:
         if signed(V, *sk, patch=True)[0].max() <= -margin:
             break
-        V = base + 0.97 * (V - base)
+        V = scale(V, base, along, across)
+    V = slide_close(V, F, prev, axis, gap + 0.0004)          # shortening may have opened the joint again
     V = push_clear(V, F, prev, gap, sigma=0.003, reach=0.008)
     return keep_inside(V, skin, margin=margin, sigma=0.002, reach=0.006)
+
+
+def slide_close(V: np.ndarray, F: np.ndarray, prev: tuple, axis: np.ndarray, gap: float,
+                limit: float = 0.008) -> np.ndarray:
+    """Slide a bone back along `axis` toward `prev` until the joint space is `gap` (never closer)."""
+    axis = axis / np.linalg.norm(axis)
+    if (V.mean(0) - prev[0].mean(0)) @ axis < 0:
+        axis = -axis
+
+    def clear(t):
+        W = V - t * axis
+        return min(signed(W, *prev)[0].min(), signed(prev[0], W, F)[0].min())
+    if clear(0.0) <= gap:
+        return V
+    ts = np.linspace(0.0, limit, 17)
+    cs = np.array([clear(t) for t in ts])
+    if (cs > gap).all():                                   # never reaches the joint along this axis:
+        k = int(np.argmin(cs))                             # just take the closest position
+        return V - ts[k] * axis if cs[k] < cs[0] - 1e-5 else V
+    i = int(np.argmax(cs <= gap))
+    lo, hi = ts[i - 1], ts[i]
+    for _ in range(14):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if clear(mid) > gap else (lo, mid)
+    return V - lo * axis
 
 
 def keep_inside(V: np.ndarray, skin: tuple, margin: float = 0.001, sigma: float = 0.003,
@@ -657,7 +695,7 @@ def calcaneal_tendon(calc: tuple, soleus: np.ndarray, gastro: np.ndarray, skin: 
     half_t = PchipInterpolator(knots, [0.0022, 0.0026, 0.0028, 0.0026, 0.0018, 0.0012])(ys)
     Vs, Fs = skin_patch(skin, np.array([[x_ins - 0.07, y_ins - 0.02, z_face - 0.08], [x_ins + 0.07, y_top + 0.02, z_face + 0.16]]), 0.0)
     sk = Vs[np.unique(Fs)]
-    C = np.zeros((len(ys), 3))
+    zb, zf, xs = np.zeros(len(ys)), np.full(len(ys), np.inf), np.zeros(len(ys))
     for i, (y, th) in enumerate(zip(ys, half_t)):
         ring = sk[np.abs(sk[:, 1] - y) < 0.003]
         ring = ring[np.abs(ring[:, 0] - x_ins) < 0.05]
@@ -666,14 +704,22 @@ def calcaneal_tendon(calc: tuple, soleus: np.ndarray, gastro: np.ndarray, skin: 
         z_skin = back[:, 2].min() if len(back) else ring[:, 2].min()
         so = soleus[np.abs(soleus[:, 1] - y) < 0.004]
         so = so[np.abs(so[:, 0] - cx) < 0.02]
-        z_front = so[:, 2].min() - th + 0.0008 if len(so) else np.inf
-        z_back = z_skin + th + 0.0025
-        u = np.clip((y - y_ins) / 0.07, 0, 1)                # leaves the bone over the lowest 7 cm
-        z_bone = z_face - th * 0.7
-        z = (1 - u) * z_bone + u * min(z_front, max(z_back, z_bone - 0.02 * u))
-        z = max(z, z_back) if u > 0.2 else z
-        x = (1 - u) * x_ins + u * cx
-        C[i] = (x, y, z)
+        zf[i] = so[:, 2].min() - th + 0.0015 if len(so) else np.inf   # behind the soleus (1.5 mm of fusion)
+        zb[i] = z_skin + th + 0.0025                                   # under the skin
+        xs[i] = cx
+    # as straight as the skin and the soleus allow: the line from the insertion to the top, bent only
+    # where it would leave the skin or sink into the soleus
+    z0 = z_face - half_t[0] * 0.7
+    # the tendon lies on the back of the soleus (where the muscle is) and runs straight from where the soleus
+    # ends to the insertion; never out of the skin
+    have = np.isfinite(zf)
+    j = int(np.argmax(have)) if have.any() else len(ys) - 1
+    z = np.where(have, zf, np.nan)
+    z[:j + 1] = z0 + (ys[:j + 1] - ys[0]) / max(ys[j] - ys[0], 1e-6) * ((zf[j] if have.any() else zb[-1]) - z0)
+    z = np.where(np.isnan(z), zb, z)
+    z = np.maximum(z, zb)
+    xl = x_ins + (ys - ys[0]) / (ys[-1] - ys[0]) * (xs[-1] - x_ins)
+    C = np.c_[xl, ys, z]
     C[:, [0, 2]] = smooth_curve(ys, C[:, [0, 2]], 0.018)
     C[0] = (x_ins, y_ins, z_face - half_t[0] * 0.7)
     return loft(C, half_w, half_t, up=np.array([0.0, 0.0, -1.0]))
@@ -764,7 +810,7 @@ def interpubic_disc(L: tuple, R: tuple, reach: float = 0.003, h: float = 0.0003)
     return decimate_closed(V, orient_outward(V, F), 600)
 
 
-def pubic_symphysis(male: Ctx, hips: tuple, disc: np.ndarray) -> np.ndarray:
+def pubic_symphysis(male: Ctx, hips: tuple, disc: np.ndarray, sid: str = 'pubic-symphysis') -> np.ndarray:
     """The Z-Anatomy symphysis (the ligaments wrapping the joint) was stretched to 6 cm and sat 1-2 cm off the
     joint: carry the male one over with the male->female bony-pelvis similarity, centred on the new disc."""
     from asset_patch import icp
@@ -774,7 +820,7 @@ def pubic_symphysis(male: Ctx, hips: tuple, disc: np.ndarray) -> np.ndarray:
     src = Pm[rng.choice(len(Pm), min(len(Pm), 20000), replace=False)]
     dst = Pf[rng.choice(len(Pf), min(len(Pf), 30000), replace=False)]
     sc, R, t, _ = icp(src, dst, iters=80, scale=True, trim=0.9, init=(1.0, np.eye(3), dst.mean(0) - src.mean(0)))
-    S = sc * male.soup('pubic-symphysis') @ R.T + t
+    S = sc * male.soup(sid) @ R.T + t
     D = sc * male.soup('interpubic-disc') @ R.T + t
     return S + (disc.mean(0) - D.mean(0))
 
@@ -796,6 +842,9 @@ def push_out_of(P: np.ndarray, bone: tuple, toward, margin: float = 0.0006, sigm
         if not bad.any():
             break
         idx = live[bad]; X = P[idx]
+        if toward is None:                                   # straight out through the nearest surface
+            P += spread(P, idx, (margin + 0.0002 - s[bad])[:, None] * n[bad], sigma, reach)
+            continue
         d = toward(X)
         steps = np.arange(1, 61) * 0.0005
         best = np.full(len(X), np.nan)
@@ -922,6 +971,154 @@ def free_pelvic_muscles(ctx: Ctx, current, L: tuple, R: tuple) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- round 3: tendons of the leg muscles
+
+LEG_TENDONS = {   # female (Andreassen) muscle -> male (Z-Anatomy) muscle that has the tendon
+    'tibialis-anterior': 'tibialis-anterior-muscle', 'extensor-hallucis-longus': 'extensor-hallucis-longus',
+    'extensor-digitorum-longus': 'extensor-digitorum-longus', 'fibularis-longus': 'fibularis-longus-muscle',
+    'tibialis-posterior': 'tibialis-posterior-muscle', 'flexor-digitorum-longus': 'flexor-digitorum-longus',
+    'flexor-hallucis-longus': 'flexor-hallucis-longus', 'plantaris': 'plantaris-muscle',
+}
+FOOT_SKELETON = ('tibia', 'fibula', 'talus', 'calcaneus', 'navicular-bone', 'cuboid-bone', 'medial-cuneiform-bone',
+                 'intermediate-cuneiform-bone', 'lateral-cuneiform-bone')
+
+
+def similarity_map(Pm: np.ndarray, Pf: np.ndarray, init=None, seed: int = 0):
+    """Similarity (as an affine A, b) taking male bone points onto the female bone (trimmed ICP)."""
+    from asset_patch import icp
+    rng = np.random.default_rng(seed)
+    src = Pm[rng.choice(len(Pm), min(len(Pm), 6000), replace=False)]
+    dst = Pf[rng.choice(len(Pf), min(len(Pf), 12000), replace=False)]
+    if init is None:
+        init = (1.0, np.eye(3), dst.mean(0) - src.mean(0))
+    sc, R, t, _ = icp(src, dst, iters=60, scale=True, trim=0.9, init=init)
+    return sc * R, t
+
+
+def leg_bone_maps(male: Ctx, female_bone, s: str, phalanx_maps: dict) -> dict:
+    """male bone id -> (male points, A, b) for the leg and foot skeleton of side s."""
+    names = [f'{b}-{s}' for b in FOOT_SKELETON] + [f'{ORD[d - 1]}-metatarsal-bone-{s}' for d in range(1, 6)]
+    Pm_all = np.concatenate([male.soup(n) for n in names[2:]])
+    Pf_all = np.concatenate([female_bone(n) for n in names[2:]])
+    A0, b0 = similarity_map(Pm_all, Pf_all)                       # the whole foot first
+    sc0 = np.cbrt(np.linalg.det(A0))
+    out = {}
+    for k, n in enumerate(names):
+        Pm, Pf = male.soup(n), female_bone(n)
+        init = (sc0, A0 / sc0, b0) if k >= 2 else None
+        if k < 2:                                                   # tibia / fibula: from their own centroids
+            init = (sc0, A0 / sc0, Pf.mean(0) - sc0 * (A0 / sc0) @ Pm.mean(0))
+        A, b = similarity_map(Pm, Pf, init, seed=k)
+        out[n] = (Pm, A, b)
+    for sid, (A, b) in phalanx_maps.items():
+        out[sid] = (male.soup(sid), A, b)
+    return out
+
+
+def carry(X: np.ndarray, bones: dict, eps: float = 0.002) -> np.ndarray:
+    """Male points carried into the female body by the maps of their two nearest male bones."""
+    names = list(bones)
+    D = np.stack([cKDTree(bones[k][0]).query(X)[0] for k in names], axis=1)
+    order = np.argsort(D, axis=1)[:, :2]
+    Y = np.zeros_like(X); W = np.zeros(len(X))
+    for k in range(2):
+        j = order[:, k]
+        w = 1.0 / (D[np.arange(len(X)), j] + eps) ** 2
+        for bi in np.unique(j):
+            m = j == bi
+            _, A, b = bones[names[bi]]
+            Y[m] += w[m, None] * (X[m] @ A.T + b); W[m] += w[m]
+    return Y / W[:, None]
+
+
+def add_tendon(fem: np.ndarray, male_soup: np.ndarray, bones: dict, overlap: float = 0.02):
+    """The male muscle below the female belly's distal end, carried into the female foot, bent at its top so
+    that it leaves the female belly's end (fading over 6 cm). Returns (V, F) of the tendon part."""
+    y_end = fem[:, 1].min()
+    Vm, Fm = weld(male_soup, 1e-7)
+    Y = carry(Vm, bones)
+    keep = (Y[Fm][:, :, 1].max(1) < y_end + overlap)
+    F = Fm[keep]
+    used = np.unique(F)
+    remap = -np.ones(len(Y), np.int64); remap[used] = np.arange(len(used))
+    V, F = Y[used], remap[F]
+    if not len(F):
+        return V, F
+    top_t = V[V[:, 1] > y_end + overlap - 0.008]
+    top_f = fem[fem[:, 1] < y_end + overlap]
+    if len(top_t) and len(top_f):
+        shift = top_f.mean(0) - top_t.mean(0); shift[1] = 0.0
+        w = np.clip((V[:, 1] - (y_end - 0.06)) / (overlap + 0.06), 0, 1)
+        V = V + (w * w * (3 - 2 * w))[:, None] * shift
+    return V, F
+
+
+def dorsal_point(V: np.ndarray, f: float, axis: np.ndarray, lift: float) -> np.ndarray:
+    """Point `lift` above the dorsal surface of a bone, at fraction f along its long axis."""
+    h = (V - V.mean(0)) @ axis
+    t = h.min() + f * (h.max() - h.min())
+    band = V[np.abs(h - t) < 0.15 * (h.max() - h.min()) + 0.001]
+    top = band[np.argmax(band[:, 1])]
+    return np.array([band[:, 0].mean(), top[1] + lift, top[2]])
+
+
+def edl_tendons(belly: np.ndarray, talus: np.ndarray, rays: dict) -> list:
+    """The four tendons of extensor digitorum longus (the Z-Anatomy male muscle has none): from the end of the
+    belly, under the extensor retinaculum in front of the talus, along the dorsum of metatarsals II-V to the
+    middle and distal phalanges. rays[d] = [metatarsal, proximal, middle, distal] vertex arrays."""
+    y_end = belly[:, 1].min()
+    start = belly[belly[:, 1] < y_end + 0.012].mean(0)
+    tal_top = talus[np.argmax(talus[:, 1])]
+    out = []
+    for d in (2, 3, 4, 5):
+        mt, pp, mp, dp = rays[d]
+        ax = pp.mean(0) - mt.mean(0); ax /= np.linalg.norm(ax)
+        pts = [start, 0.5 * (start + tal_top) + np.array([0, 0.004, 0.012]),
+               dorsal_point(mt, 0.15, ax, 0.0025), dorsal_point(mt, 0.55, ax, 0.0022),
+               dorsal_point(mt, 0.92, ax, 0.0022)]
+        for bone in (pp, mp):
+            a = own_axis(bone, ax)
+            pts += [dorsal_point(bone, 0.3, a, 0.0016), dorsal_point(bone, 0.8, a, 0.0016)]
+        pts.append(dorsal_point(dp, 0.15, own_axis(dp, ax), 0.0008))
+        P = np.array(pts)
+        seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        s = np.linspace(0, seg[-1], max(12, int(seg[-1] / 0.003)))
+        C = np.c_[[np.interp(s, seg, P[:, k]) for k in range(3)]].T
+        C = smooth_curve(s, C, 0.006); C[0], C[-1] = P[0], P[-1]
+        u = s / s[-1]
+        half_w = 0.0018 - 0.0006 * u                       # 3.6 -> 2.4 mm wide, flattened on the dorsum
+        half_t = 0.0010 - 0.0004 * u
+        out.append(loft(C, half_w, half_t, up=np.array([0.0, 1.0, 0.0]), sides=10))
+    return out
+
+
+SKIP_BURIED = ('intervertebral', 'nucleus-pulposus', 'spinal-cord', 'cauda-equina', 'lumbar-vertebra', 'lumbar-spinal')
+
+
+def free_buried(ctx: Ctx, current, solids: dict, margin: float = 0.0006) -> dict:
+    """Every soft structure of the lower body with vertices more than `margin` inside one of `solids`: pushed
+    out through the nearest surface (smooth field, so attachments stay). Returns id -> (positions, normals)."""
+    boxes = {k: (V.min(0) - 0.002, V.max(0) + 0.002) for k, (V, F) in solids.items()}
+    out = {}
+    for r in ctx.cat['structures']:
+        sid = r['id']
+        if not r.get('count') or r.get('system') in SOFT_SKIP_SYSTEMS or any(k in sid for k in SKIP_BURIED):
+            continue
+        P = current(sid)
+        if P[:, 1].min() > 0.2:
+            continue
+        W, inv = np.unique(np.round(P / 1e-7).astype(np.int64), axis=0, return_inverse=True)
+        W = np.zeros((len(W), 3)); np.add.at(W, inv.ravel(), P); W /= np.bincount(inv.ravel())[:, None]
+        W0 = W.copy()
+        for _ in range(3):
+            for k, (lo, hi) in boxes.items():
+                if np.any(np.all((W > lo) & (W < hi), axis=1)):
+                    W = push_out_of(W, solids[k], None, margin=margin, sigma=0.004, reach=0.015, iters=5)
+        if np.abs(W - W0).max() > 1e-6:
+            out[sid] = (W[inv.ravel()], ctx.normals(sid))
+    return out
+
+
 SOFT_SKIP_SYSTEMS = ('skeletal', 'integumentary')
 
 
@@ -1026,8 +1223,10 @@ def build(ctx: Ctx) -> Patch:
 
     def current(sid):
         return np.asarray(p.replace[sid][0], 'f8') if sid in p.replace else ctx.soup(sid)
+    all_maps, all_toes = {}, {}
     for s in 'lr':
         toe_meshes, maps = {}, {}
+        all_maps[s], all_toes[s] = maps, toe_meshes
         for d in range(1, 6):
             pieces, axes = cached(f'toe{d}{s}', lambda: split_toe(ctx, d, s))
             chain, mp = place_phalanges(male, d, s, pieces, axes)
@@ -1050,6 +1249,36 @@ def build(ctx: Ctx) -> Patch:
         p.replace.update(transfer_toe_soft(male, s, maps, fb))           # capsules + ligaments, rebuilt
         p.replace.update(tuck_soft_tissue(ctx, fb, p.replace))           # then nothing stays buried
 
+    # ---- the leg muscles stopped above the ankle (Andreassen bellies only): each gets its tendon, carried over
+    # from the Z-Anatomy male muscle by the male->female bone maps of the leg and foot (EDL: modelled, the
+    # male one has no tendons), joined to the end of its belly, out of the bones, under the skin
+    for s in 'lr':
+        def female_bone(n, s=s):
+            return meshes[n][0] if n in meshes else ctx.soup(n)
+        bones = leg_bone_maps(male, female_bone, s, all_maps[s])
+        solids = {n: (meshes[n] if n in meshes else all_toes[s].get(n) or ctx_mesh(ctx, [n])) for n in bones}
+        for fid, mid in LEG_TENDONS.items():
+            sid = f'{fid}-{s}'
+            fem, fem_n = current(sid), (p.replace[sid][1] if sid in p.replace else ctx.normals(sid))
+            V, F = add_tendon(fem, male.soup(f'{mid}-{s}'), bones)
+            if not len(F):
+                continue
+            lo, hi = V.min(0) - 0.003, V.max(0) + 0.003
+            for Vb, Fb in solids.values():
+                if np.all(Vb.max(0) > lo) and np.all(Vb.min(0) < hi):
+                    V = push_out_of(V, (Vb, Fb), None, margin=0.0005, sigma=0.003, reach=0.012)
+            V = keep_inside(V, skin, margin=0.0012, sigma=0.004, reach=0.012)
+            pos, nrm = to_soup(V, F, crease_deg=70)
+            p.replace[sid] = (np.r_[fem, pos], np.r_[fem_n, nrm])
+        sid = f'extensor-digitorum-longus-{s}'
+        rays = {d: [female_bone(f'{ORD[d - 1]}-metatarsal-bone-{s}')] + [all_toes[s][i][0] for i in phalanx_ids(d, s)]
+                for d in (2, 3, 4, 5)}
+        P = [current(sid)]; N = [p.replace[sid][1] if sid in p.replace else ctx.normals(sid)]
+        for V, F in edl_tendons(P[0], female_bone(f'talus-{s}'), rays):
+            pos, nrm = to_soup(keep_inside(V, skin, margin=0.001, sigma=0.004, reach=0.012), F, crease_deg=70)
+            P.append(pos); N.append(nrm)
+        p.replace[sid] = (np.concatenate(P), np.concatenate(N))
+
     # ---- calcaneal tendon (was a wavy ribbon with a kink: the old script missed the female muscle ids)
     for s in 'lr':
         gast = np.r_[current(f'medial-head-of-gastrocnemius-{s}'), current(f'lateral-head-of-gastrocnemius-{s}')]
@@ -1065,7 +1294,18 @@ def build(ctx: Ctx) -> Patch:
         tib, fib = meshes[f'tibia-{s}'], meshes[f'fibula-{s}']
         y_cross = anterior_tibial_crossing(current(f'anterior-tibial-artery-{s}'), tib, fib)
         y_bot = ctx.soup(f'interosseous-membrane-of-leg-{s}')[:, 1].min()
-        V, F = interosseous_membrane(tib, fib, y_cross + 0.012, y_cross - 0.008, y_bot)
+        vessels = np.r_[current(f'anterior-tibial-artery-{s}'), current(f'anterior-tibial-veins-{s}')]
+        top_t, top_f = y_cross + 0.012, y_cross - 0.008
+        for _ in range(6):                                  # the vessels must pass above the upper margin
+            V, F = interosseous_membrane(tib, fib, top_t, top_f, y_bot)
+            d = np.sqrt(igl_dist(vessels, V, F))
+            hit = vessels[d < 0.0012]
+            hit = hit[hit[:, 1] > y_cross - 0.025]      # only where they pass forward (lower down the
+            #                                             anterior tibial vessels rightly lie on the membrane)
+            if not len(hit):
+                break
+            low = hit[:, 1].min() - 0.005
+            top_t, top_f = min(top_t, low + 0.02), min(top_f, low)
         p.replace[f'interosseous-membrane-of-leg-{s}'] = to_soup(V, F, crease_deg=70)
         p.update[f'interosseous-membrane-of-leg-{s}'] = {'source': 'Modelat'}
 
@@ -1074,15 +1314,30 @@ def build(ctx: Ctx) -> Patch:
     V, F = interpubic_disc(L, R)
     p.replace['interpubic-disc'] = to_soup(V, F, crease_deg=70)
     p.update['interpubic-disc'] = {'source': 'Modelat'}
-    S = pubic_symphysis(male, (L, R), V)
-    W, inv = np.unique(np.round(S / 1e-7).astype(np.int64), axis=0, return_inverse=True)
-    W = np.zeros((len(W), 3)); np.add.at(W, inv.ravel(), S); W /= np.bincount(inv.ravel())[:, None]
-    for B in (L, R):
-        W = push_out_of(W, B, lambda X: np.tile([0.0, 0.0, 1.0], (len(X), 1)), sigma=0.003, reach=0.01)
-    p.replace['pubic-symphysis'] = (W[inv.ravel()], male.normals('pubic-symphysis'))
+    for sid in ('pubic-symphysis', 'superior-pubic-ligament', 'inferior-pubic-ligament'):
+        S = pubic_symphysis(male, (L, R), V, sid)
+        W, inv = np.unique(np.round(S / 1e-7).astype(np.int64), axis=0, return_inverse=True)
+        W = np.zeros((len(W), 3)); np.add.at(W, inv.ravel(), S); W /= np.bincount(inv.ravel())[:, None]
+        for B in (L, R):
+            W = push_out_of(W, B, None, sigma=0.003, reach=0.01)
+        p.replace[sid] = (W[inv.ravel()], male.normals(sid))
 
     # ---- obturator internus and iliacus lay up to 1 cm inside the hip bone (already in HRA): out, smoothly
     p.replace.update(free_pelvic_muscles(ctx, current, L, R))
+
+    # ---- soft tissue of the lower limb buried in its bones (vasti, adductors, tibialis anterior... already so
+    # in the source): out through the nearest surface, smoothly
+    solids = dict(meshes)
+    for s in 'lr':
+        solids.update(all_toes[s])
+        for b in FOOT_SKELETON[2:]:
+            solids[f'{b}-{s}'] = ctx_mesh(ctx, [f'{b}-{s}'])
+        for d in range(1, 6):
+            solids[f'{ORD[d - 1]}-metatarsal-bone-{s}'] = ctx_mesh(ctx, [f'{ORD[d - 1]}-metatarsal-bone-{s}'])
+    solids['sacrum'] = ctx_mesh(ctx, ['sacrum'])
+    solids['coccyx'] = ctx_mesh(ctx, ['coccyx'])
+    for sid, (P, N) in free_buried(ctx, current, solids).items():
+        p.replace[sid] = (P, p.replace[sid][1] if sid in p.replace else N)
 
     # ---- nothing that moved may stick out of the skin (lateral malleolus, toes)
     for sid in list(p.replace):

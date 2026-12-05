@@ -715,6 +715,21 @@ h1, h2, h3, p { margin: 0; }
 }
 .search-box input::placeholder { color: var(--faint); }
 .search-box input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); }
+.search-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.search-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.search-option:hover { color: var(--text); }
+.selection-btn:disabled { opacity: .45; cursor: default; }
 .subhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 40px; }
 .subhead h3 { font-size: 12px; font-weight: 600; color: var(--muted); }
 .link-button { color: var(--accent); font-size: 12px; padding-inline: 3px; min-height: 40px; font-weight: 580; }

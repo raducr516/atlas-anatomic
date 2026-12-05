@@ -212,6 +212,10 @@ def classify(row, retry=False):
         return 'urogenital', None
     if has(name, r'labium majus'):
         return 'integumentary', None   # skin fold over a fat pad, like the mons: shown with the integument
+    if has(name, r'buccal mucosa', r'frenulum of (upper|lower) lip'):
+        # lining of the lips and cheeks (and the lip frenula): in front of both dental arches. With the digestive
+        # system it hid the teeth and jaws, so it is shown with the integument (under the skin of the face).
+        return 'integumentary', None
     if has(name, *URINARY, *GENITAL_INTERNAL, *GENITAL_EXTERNAL):
         return 'urogenital', None
     if has(name, *DIGESTIVE_GLAND, *DIGESTIVE):
@@ -353,7 +357,11 @@ def organ_level(system, name, category):
 # Muscle layers.  Score = mean number of other muscles/bones crossed on the way from the muscle surface
 # to the nearest skin point (how many layers must be peeled off before it is exposed).
 MUSCLE_SCORE_CUTS = [0.55, 1.0, 1.45, 1.95, 2.6, 3.4]        # level 7 (superficial) ... level 1 (deep)
+# Thin subcutaneous muscle lying on the temporal fascia: on its own layer above the superficial one, which the
+# UI leaves off by default, so the temple shows the fascia when muscles and connective tissue are both on.
+MUSCLE_EXTRA_LEVEL = MUSCLE_LEVELS + 1
 MUSCLE_OVERRIDES = [   # (pattern on bare english name, level 1..7); deep layers anatomy fixes
+    (r'temporoparietalis', MUSCLE_EXTRA_LEVEL),
     (r'transversus thoracis|diaphragm|psoas|innermost intercostal|subcostal|tensor tympani|stapedius', 1),
     (r'multifidus|rotatores|interspinales|intertransversarii|levatores (breves|longi) costarum', 1),
     (r'articularis (genus|cubiti)|vocalis|deep transverse perineal|external urethral sphincter', 1),
@@ -824,12 +832,20 @@ def annotate(directory, dump=None, verbose=True):
         raw_levels = sorted(used.get(system, ()))
         if system == 'muscular':
             labels = [f'Stratul {n}' for n in range(1, len(raw_levels) + 1)]
+            extra = bool(raw_levels) and raw_levels[-1] == MUSCLE_EXTRA_LEVEL
             if labels:
                 labels[0] += ' (profund)'
-                labels[-1] += ' (superficial)' if len(labels) > 1 else ''
+                top = len(labels) - (2 if extra else 1)
+                if top > 0:
+                    labels[top] += ' (superficial)'
+                if extra:
+                    labels[-1] += ' (temporoparietal)'
         else:
             labels = [LEVEL_LABELS[system][raw - 1] for raw in raw_levels]
         systems_meta[system] = {'label': SYSTEM_LABELS[system], 'levels': len(raw_levels), 'levelLabels': labels}
+        if system == 'muscular' and extra and len(raw_levels) > 1:
+            # the level a system opens at when it is not its last one
+            systems_meta[system]['defaultLevel'] = len(raw_levels) - 1
 
     for index, row in enumerate(rows):
         row['system'] = systems[index]

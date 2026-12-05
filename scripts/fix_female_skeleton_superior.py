@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Female skeleton, zone `superior`: shoulder girdle, arm, forearm and hand (fix module for asset_patch.py).
 
-    ~/.venvs/atlas/bin/python scripts/asset_patch.py apply --src assets/female --out <dir> fix_female_skeleton_superior
+    ~/.venvs/atlas/bin/python scripts/asset_patch.py apply --src <original female body> --out <dir> fix_female_skeleton_superior
 
 Work in progress; see build().
 """
@@ -367,6 +367,9 @@ def finger(o):
 
 
 PHALANGES = [p for o in ORD for p in finger(o)]
+CMC_PARTNER = {'first-metacarpal-bone': 'trapezium-bone', 'second-metacarpal-bone': 'trapezoid-bone',
+               'third-metacarpal-bone': 'capitate-bone', 'fourth-metacarpal-bone': 'hamate-bone',
+               'fifth-metacarpal-bone': 'hamate-bone'}
 HAND = CARPALS + METACARPALS + PHALANGES
 
 
@@ -478,11 +481,14 @@ def build_hand(f: Ctx, m: Ctx, side: str, radius, ulna, skin, log=print):
         Rm = rot_between(h - b, pb - b)
         V1 = about(V, b, Rm)
         ax = (pb - b) / np.linalg.norm(pb - b)
-        # carpometacarpal space 0.8 mm (the turn about the base can push the base into the carpus)
+        # carpometacarpal space ~1 mm to its own carpal bone (after the smoothing that follows), never closer than
+        # 0.3 mm to any other carpal (the turn about the base can push the base into the carpus or away from it)
         CV, CF = union_mesh([new[k] for k in CARPALS])
         base_pts = V1[(V1 - b) @ ax < .012]
-        tb = seat_along(base_pts, CV, CF, ax, .0008)
-        tb = float(np.clip(tb, -.003, .003))
+        own = CMC_PARTNER[mc]
+        t_own = seat_along(base_pts, *new[own], ax, .0007)
+        t_all = seat_along(base_pts, CV, CF, ax, .0003)
+        tb = float(np.clip(max(t_own, t_all), -.006, .006))
         V1 = V1 + ax * tb; b = b + ax * tb
         PPV, PPF = cur[finger(o)[0]]
         def stretched(lmb):
@@ -806,7 +812,8 @@ FACES = {'clavicle': 1600, 'scapula': 5500, 'humerus': 6000, 'radius': 2600, 'ul
 SHOULDER_SOFT = ('trapezius', 'pectoralis', 'serratus-anterior', 'latissimus', 'rhomboid', 'levator-scapulae',
                  'omohyoid', 'subclavius', 'deltoid', 'coracoclavicular', 'acromioclavicular', 'sternoclavicular',
                  'coracoacromial', 'axillary', 'subclavian', 'brachial-plexus', 'suprascapular', 'thoracoacromial',
-                 'costoclavicular', 'cephalic')
+                 'costoclavicular', 'cephalic', 'conoid-ligament', 'trapezoid-ligament', 'subscapular',
+                 'thoracodorsal', 'transverse-scapular', 'lateral-pectoral')
 
 
 def soft_ids(f: Ctx) -> list[str]:
@@ -924,7 +931,100 @@ def build_side(f: Ctx, m: Ctx, side: str, skin, log=print) -> tuple[dict, list, 
             motions.append((surface_samples(*curh[k], .002), None, T))
             corr.append((weld(m.soup(k + sfx), 1e-6)[0], V))
         bones[k] = smooth_small_bone(V, F)
-    return bones, motions, corr
+    reseat_cmc(bones, log, side)
+    open_finger_joints(bones, log, side)
+    limb = {'H': Th, 'R': Tr, 'U': Tu, 'elbow': Th(ec['hinge'][0][None])[0]}
+    return bones, motions, corr, limb
+
+
+def reseat_cmc(bones, log, side, gap=.0012, floor=.00015, mcp_gap=.0012):
+    """Carpometacarpal spaces measured on the final (subdivided, smoothed) meshes: each metacarpal is lengthened
+    or shortened along its axis about its head (the MCP joint does not move) until its base is `gap` from its
+    own carpal bone and at least `floor` from every carpal."""
+    CV, CF = union_mesh([bones[k] for k in CARPALS])
+    carp_c = CV.mean(0)
+    msgs = []
+    for mc in METACARPALS:
+        V, F = bones[mc]
+        ax = principal_axis(V)
+        if (carp_c - V.mean(0)) @ ax < 0:
+            ax = -ax                                  # toward the carpus
+        t = (V - V.mean(0)) @ ax
+        h = V[t < np.quantile(t, .05)].mean(0)        # head end
+        th = (V - h) @ ax
+        own = bones[CMC_PARTNER[mc]]
+
+        def mesh(lmb):
+            return V + np.outer(th * (lmb - 1), ax)
+
+        def ok(lmb):
+            W = mesh(lmb)
+            base = W[th > np.quantile(th, .8)]
+            return min(signed(base, *own).min() - gap, signed(base, CV, CF).min() - floor)
+        lo, hi = .85, 1.15
+        if ok(hi) > 0:                                # still too far even when lengthened: take the longest
+            lmb = hi
+        elif ok(lo) < 0:
+            lmb = lo
+        else:
+            for _ in range(30):
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if ok(mid) > 0 else (lo, mid)
+            lmb = lo
+        V = mesh(lmb)
+        # MCP: the same along the axis about the base (the CMC joint does not move), head to `mcp_gap`
+        o = mc.split('-')[0]
+        PP = bones[finger(o)[0]]
+        b0 = V[th > np.quantile(th, .95)].mean(0)
+        tb = (b0 - V) @ ax                                # >= 0, growing toward the head
+
+        def mesh2(k):
+            return V - np.outer(tb * (k - 1), ax)
+
+        def ok2(k):
+            return signed(PP[0], mesh2(k), F).min() - mcp_gap
+        lo, hi = .9, 1.1
+        if ok2(hi) > 0:
+            k = hi
+        elif ok2(lo) < 0:
+            k = lo
+        else:
+            for _ in range(30):
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if ok2(mid) > 0 else (lo, mid)
+            k = lo
+        V2 = mesh2(k)
+        bones[mc] = (V2, F)
+        cmc = signed(V2[th > np.quantile(th, .8)], *own).min()
+        mcp = signed(PP[0], V2, F).min()
+        msgs.append(f'{o} CMC {cmc * 1000:.1f} MCP {mcp * 1000:.1f}')
+    log(f'  hand {side}: carpometacarpal spaces on the final meshes (mm): ' + ', '.join(msgs))
+
+
+def open_finger_joints(bones, log, side, gap=.0009):
+    """Interphalangeal spaces of at least `gap`: where two phalanges come closer (the smoothing rounds them
+    into each other), both are shortened at that joint along their own axis (about their far ends)."""
+    msgs = []
+    for o in ORD:
+        ch = finger(o)
+        for a, b in zip(ch[:-1], ch[1:]):
+            for _ in range(3):
+                Va, Fa = bones[a]; Vb, Fb = bones[b]
+                g = signed(Vb, Va, Fa).min()
+                if g >= gap:
+                    break
+                d = (gap - g) / 2 + .0001
+                ca, cb = Va.mean(0), Vb.mean(0)
+                for k, V, F, toward in ((a, Va, Fa, cb), (b, Vb, Fb, ca)):
+                    ax = principal_axis(V)
+                    if (toward - V.mean(0)) @ ax < 0:
+                        ax = -ax
+                    t = (V - V.mean(0)) @ ax
+                    far, L = t.min(), np.ptp(t)
+                    V2 = V + np.outer((t - far) * (-d / L), ax)
+                    bones[k] = (V2, F)
+            msgs.append(f'{b.split("-")[0]}-{o}: {signed(bones[b][0], *bones[a]).min() * 1000:.1f}')
+    log(f'  hand {side}: interphalangeal spaces (mm) ' + ', '.join(msgs))
 
 
 def tuck_bone(V, skin, depth=.002, sigma=.010, log=None, tag=''):
@@ -989,7 +1089,7 @@ AXIAL_HINT = ('rib', 'sternum', 'manubrium', 'vertebra', 'sacrum', 'coccyx', 'at
 
 
 # joint ligaments / capsules that lie on the bones: re-placed wholly from the male (then lifted off the bone)
-JOINT_SOFT = ('collateral-ligament', 'annular-ligament', 'quadrate-ligament', 'articular-capsule-of-elbow',
+JOINT_SOFT = ('coracoclavicular', 'collateral-ligament', 'annular-ligament', 'quadrate-ligament', 'articular-capsule-of-elbow',
               'articular-capsule-of-glenohumeral', 'acromioclavicular', 'coracoclavicular', 'trapezoid-ligament',
               'conoid-ligament', 'coracoacromial', 'coracohumeral', 'glenohumeral-ligament', 'transverse-humeral',
               'oblique-cord', 'interosseous-membrane-of-forearm', 'radio-ulnar', 'radioulnar', 'glenoid-labrum',
@@ -1000,6 +1100,26 @@ JOINT_SOFT = ('collateral-ligament', 'annular-ligament', 'quadrate-ligament', 'a
 TRUNK_SOFT = ('trapezius', 'pectoralis', 'serratus', 'latissimus', 'rhomboid', 'levator-scapulae', 'omohyoid',
               'subclavian', 'axillary-lymph', 'thoracoacromial', 'lateral-thoracic', 'thoracodorsal',
               'long-thoracic', 'brachiocephalic')
+
+
+THIN_SYSTEMS = ('nervous', 'arterial', 'venous', 'lymphatic')
+# superficial forearm muscles thickened by 1 mm: the decimated Z-Anatomy muscles leave gaps over the ridges of
+# the (real, BoneHub) ulna and epicondyles, wider than on the male
+INFLATE_HINT = ('anconeus', 'extensor-carpi-ulnaris', 'extensor-digitorum', 'extensor-digiti-minimi',
+                'extensor-carpi-radialis', 'brachioradialis', 'flexor-carpi-ulnaris', 'supinator')
+INFLATE = ()
+
+
+def inflate(V, F, d):
+    """Offset a mesh outward by d along its area-weighted vertex normals (outward = positive signed volume)."""
+    n = np.zeros_like(V)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    for k in range(3):
+        np.add.at(n, F[:, k], fn)
+    if np.einsum('ij,ij->i', V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])).sum() < 0:
+        n = -n
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    return V + n * d
 
 
 def soup_graph(P):
@@ -1032,7 +1152,7 @@ def smooth_disp(D, A, iters=8, lam=.5, spike=.015):
     return D
 
 
-def lift_off(Vw, A, bones_sdf, clearance=.0005, iters=4, diffuse=6):
+def lift_off(Vw, A, bones_sdf, clearance=.0005, iters=4, diffuse=6, rigid=False):
     """Move mesh vertices that are inside (or within `clearance` of) the bones out of them along the bone normal,
     the push diffused smoothly over the structure (no single vertices left behind)."""
     deg = np.maximum(np.asarray(A.sum(1)).ravel(), 1)[:, None]
@@ -1045,6 +1165,12 @@ def lift_off(Vw, A, bones_sdf, clearance=.0005, iters=4, diffuse=6):
         push[bad] = n[bad] * (clearance - sd[bad] + .0002)[:, None]
         w = bad.astype(float)[:, None]
         for _ in range(diffuse):                       # spread the push to the neighbours, keep the full push
+            if rigid:                                  # thin tubes (nerves, vessels): the whole section moves
+                has = (np.linalg.norm(push, axis=1) > 0).astype(float)[:, None]
+                cnt = A @ has
+                push2 = (A @ push) / np.maximum(cnt, 1)
+                push = np.where(bad[:, None], push, np.where(cnt > 0, push2, 0.0))
+                continue
             push2 = A @ push / deg
             w2 = A @ w / deg
             push = np.where(bad[:, None], push, push2 * .8)
@@ -1195,13 +1321,16 @@ def warp_soft(f: Ctx, m: Ctx, motions, corr, new_bones, skin, log=print):
                 D = smooth_disp(D, A, iters=6, spike=1.0)
                 Vw = Vw + D
         # out of the new bones
+        thin = f.by_id[sid].get('system') in THIN_SYSTEMS
+        if sid in INFLATE or any(k in sid for k in INFLATE_HINT):
+            Vw = inflate(Vw, inv.reshape(-1, 3), .001)
         sd, _ = bones(Vw)
         if (sd < .0005).any():
-            Vw = lift_off(Vw, A, bones); n_lift += 1
-        # >= 0.7 mm under the skin, smooth push
+            Vw = lift_off(Vw, A, bones, diffuse=12 if thin else 6, rigid=thin); n_lift += 1
+        # >= 0.7 mm under the skin, smooth push (thin tubes moved whole, so they stay round)
         sk, _ = skin_depth(Vw)
         if (sk < .0007).any():
-            Vw = lift_off(Vw, A, skin_depth, clearance=.0007, iters=5, diffuse=8)
+            Vw = lift_off(Vw, A, skin_depth, clearance=.0007, iters=5, diffuse=12 if thin else 8, rigid=thin)
             n_skin += 1
         P = Vw[inv]
         d = np.linalg.norm(P - P0, axis=1)
@@ -1215,6 +1344,165 @@ def warp_soft(f: Ctx, m: Ctx, motions, corr, new_bones, skin, log=print):
     return out, moved
 
 
+def twin_maps(src, dst, limbs, new_bones):
+    """x (the mirror image of a point of side `src`) -> side `dst`, blended over the bones like skinning: per
+    bone a map (humerus/radius/ulna: exact, through the scan frame; scapula/clavicle: rigid fit of the mirrored
+    `src` bone on the `dst` one), weighted by 1/(d^2 + 8 mm^2) to each mirrored `src` bone."""
+    ec = elbow_complex('l')
+    mir = Rigid(np.diag([-1.0, 1, 1]), np.zeros(3))
+    maps, trees = [], []
+    for k in ('H', 'R', 'U'):
+        raw = ec[k][::3]
+        maps.append(mir.then(limbs[src][k].inv()).then(mir).then(limbs[dst][k]))
+        trees.append(cKDTree(mir(limbs[src][k](raw if src == 'l' else raw * [-1, 1, 1]))))
+    for k in ('scapula', 'clavicle'):
+        A = mir(new_bones[f'{k}-{src}'][0]); B = new_bones[f'{k}-{dst}'][0]
+        _, R, t, _ = icp(A, B, iters=80, trim=.95, init=(1.0, np.eye(3), B.mean(0) - A.mean(0)))
+        maps.append(Rigid(R, t)); trees.append(cKDTree(A[::2]))
+
+    def lr(X):
+        d = np.stack([t.query(X)[0] for t in trees], 1)
+        w = 1.0 / (d ** 2 + .008 ** 2)
+        w /= w.sum(1, keepdims=True)
+        return sum(w[:, i:i + 1] * maps[i](X) for i in range(len(maps)))
+    return lr
+
+
+def mirrored_twin(f, soft, sid, src, lr):
+    """The `src` twin of structure `sid` (final geometry), mirrored, triangles kept outward, carried by `lr`."""
+    twin = sid[:-2] + '-' + src
+    PL = soft[twin][0] if twin in soft else f.soup(twin)
+    NL = soft[twin][1] if twin in soft else f.normals(twin)
+    PM = (PL * [-1, 1, 1]).reshape(-1, 3, 3)[:, [0, 2, 1]].reshape(-1, 3)
+    NM = (np.asarray(NL, 'f8') * [-1, 1, 1]).reshape(-1, 3, 3)[:, [0, 2, 1]].reshape(-1, 3)
+    return lr(PM), PM, NM
+
+
+def settle(f, sid, P, bones, skin_depth):
+    """Keep a structure >= 0.5 mm off the bones and >= 0.7 mm under the skin (smooth pushes)."""
+    V0, inv, A = soup_graph(P)
+    Vw = V0.copy()
+    thin = f.by_id[sid].get('system') in THIN_SYSTEMS
+    if any(k in sid for k in JOINT_SOFT):                 # ligaments / capsules hug the bones
+        sd, nb = bones(Vw)
+        far = (sd > .003) & (sd < .05)
+        if far.any():
+            D = np.zeros_like(Vw)
+            D[far] = -nb[far] * (sd[far] - .0015)[:, None]
+            Vw = Vw + smooth_disp(D, A, iters=6, spike=1.0)
+    sd, _ = bones(Vw)
+    if (sd < .0005).any():
+        Vw = lift_off(Vw, A, bones, diffuse=12 if thin else 6, rigid=thin)
+    sk, _ = skin_depth(Vw)
+    if (sk < .0007).any():
+        Vw = lift_off(Vw, A, skin_depth, clearance=.0007, iters=5, diffuse=12 if thin else 8, rigid=thin)
+    return Vw[inv]
+
+
+# shoulder structures that are clean on one side only: replaced by the mirrored twin of the clean side
+SHOULDER_FROM = {'l': ('scapular-spinal-part-of-deltoid-muscle', 'acromioclavicular-ligament',
+                       'articular-capsule-of-acromioclavicular-joint', 'articular-disc-of-acromioclavicular-joint',
+                       'articular-capsule-of-glenohumeral-joint', 'coracohumeral-ligament',
+                       'superior-glenohumeral-ligament', 'middle-glenohumeral-ligament',
+                       'inferior-glenohumeral-ligament', 'coraco-acromial-ligament'),
+                 'r': ('clavicular-part-of-deltoid-muscle',)}
+
+
+def draw_onto_twin(f, soft, sid, src, lr, centre, blend, bones, skin_depth):
+    """Draw structure `sid` onto the surface of its mirrored `src` twin, fully within blend[0] of `centre`,
+    not at all past blend[1] (smooth, same topology)."""
+    cur = soft[sid][0] if sid in soft else f.soup(sid)
+    T, _, _ = mirrored_twin(f, soft, sid, src, lr)
+    TV, TF = weld(T, 1e-7)
+    _, _, C = igl.point_mesh_squared_distance(cur, TV, TF)
+    d = np.linalg.norm(cur - centre, axis=1)
+    w = 1 - smoothstep((d - blend[0]) / (blend[1] - blend[0]))
+    V0, inv, A = soup_graph(cur)
+    D = np.zeros_like(V0); cnt = np.zeros(len(V0))
+    np.add.at(D, inv, (C - cur) * w[:, None]); np.add.at(cnt, inv, 1)
+    D = smooth_disp(D / cnt[:, None], A, iters=10, spike=.01)
+    P = settle(f, sid, (V0 + D)[inv], bones, skin_depth)
+    N0 = soft[sid][1] if sid in soft else f.normals(sid)
+    return P, rotate_normals(N0, soup_face_normals(cur), soup_face_normals(P))
+
+
+# right pectoralis major: its part next to the arm takes the shape of the (clean) left one; the part near the
+# sternum is untouched
+PECTORAL_BLEND = ('clavicular-head-of-pectoralis-major-muscle', 'sternocostal-head-of-pectoralis-major-muscle',
+                  'abdominal-part-of-pectoralis-major-muscle')
+
+
+def mirror_fixes(f: Ctx, soft, limbs, new_bones, skin, log=print, near=.10, frac=.3, reach=.30, shoulder=.10,
+                 blend=(.07, .12)):
+    """Right elbow: the right arm skeleton is the mirror of the left one, but its elbow soft tissue (re-placed from
+    the male over a humerus that had to turn ~110 deg) stays ragged.
+    * Structures lying mostly around the right elbow (>= `frac` of the points within `near`, none further than
+      `reach`, none within `shoulder` of the humeral head) are replaced by their mirrored left twin.
+    * Structures that only pass the elbow (biceps, triceps, long flexors...) are drawn, near the elbow only (full
+      within blend[0], none past blend[1]), onto the surface of their mirrored left twin: no step between the
+      replaced and the kept structures.
+    Shoulder: the few structures clean on one side only (SHOULDER_FROM) are replaced by the mirrored twin.
+    Twins may differ in vertex count (the mesh of the twin is used)."""
+    bones = BonesSDF(*union_mesh([b for k, b in new_bones.items() if not k.startswith('sesamoid')]))
+    skin_depth = SkinDepth(*skin)
+    lr = twin_maps('l', 'r', limbs, new_bones)
+    elbow = limbs['r']['elbow']
+    HV = new_bones['humerus-r'][0]
+    head = HV[np.argmax(np.linalg.norm(HV - elbow, axis=1))]
+    out, full, part = {}, [], []
+    for sid in soft_ids(f):
+        if not sid.endswith('-r'):
+            continue
+        twin = sid[:-2] + '-l'
+        if twin not in f.by_id or not f.by_id[twin].get('count') or any(k in sid for k in TRUNK_SOFT):
+            continue
+        cur = soft[sid][0] if sid in soft else f.soup(sid)
+        d = np.linalg.norm(cur - elbow, axis=1)
+        if (d < near).mean() >= frac and d.max() <= reach and np.linalg.norm(cur - head, axis=1).min() >= shoulder:
+            P, PM, NM = mirrored_twin(f, soft, sid, 'l', lr)
+            P = settle(f, sid, P, bones, skin_depth)
+            out[sid] = (P, rotate_normals(NM, soup_face_normals(PM), soup_face_normals(P)))
+            full.append(sid)
+        elif (d < blend[1]).mean() > .03:
+            T, _, _ = mirrored_twin(f, soft, sid, 'l', lr)
+            TV, TF = weld(T, 1e-7)
+            _, _, C = igl.point_mesh_squared_distance(cur, TV, TF)
+            w = 1 - smoothstep((d - blend[0]) / (blend[1] - blend[0]))
+            V0, inv, A = soup_graph(cur)
+            D = np.zeros_like(V0); cnt = np.zeros(len(V0))
+            np.add.at(D, inv, (C - cur) * w[:, None]); np.add.at(cnt, inv, 1)
+            D = smooth_disp(D / cnt[:, None], A, iters=10, spike=.01)
+            P = settle(f, sid, (V0 + D)[inv], bones, skin_depth)
+            N0 = soft[sid][1] if sid in soft else f.normals(sid)
+            out[sid] = (P, rotate_normals(N0, soup_face_normals(cur), soup_face_normals(P)))
+            part.append(sid)
+    log(f'  right elbow: {len(full)} structures replaced by their mirrored left twins, {len(part)} drawn onto '
+        f'their twin near the elbow: ' + ', '.join(full) + ' | ' + ', '.join(part))
+    done = []
+    for dst, names in SHOULDER_FROM.items():
+        src = 'r' if dst == 'l' else 'l'
+        lr2 = twin_maps(src, dst, limbs, new_bones)
+        for name in names:
+            sid = f'{name}-{dst}'
+            if sid not in f.by_id or f'{name}-{src}' not in f.by_id:
+                continue
+            P, PM, NM = mirrored_twin(f, soft, sid, src, lr2)
+            P = settle(f, sid, P, bones, skin_depth)
+            out[sid] = (P, rotate_normals(NM, soup_face_normals(PM), soup_face_normals(P)))
+            done.append(sid)
+    lr3 = twin_maps('l', 'r', limbs, new_bones)
+    merged = {**soft, **out}
+    blended = []
+    for name in PECTORAL_BLEND:
+        sid = name + '-r'
+        if sid in f.by_id and name + '-l' in f.by_id:
+            out[sid] = draw_onto_twin(f, merged, sid, 'l', lr3, head, (.07, .12), bones, skin_depth)
+            blended.append(sid)
+    log('  shoulder: replaced by the mirrored other side: ' + ', '.join(done)
+        + '; drawn onto the mirrored left one next to the arm: ' + ', '.join(blended))
+    return out
+
+
 def build(ctx: Ctx, log=print) -> Patch:
     from asset_patch import load
     m = load(ROOT / 'assets')
@@ -1224,18 +1512,18 @@ def build(ctx: Ctx, log=print) -> Patch:
     import os, pickle
     cache = os.environ.get('SUPERIOR_BONES_CACHE')     # development only: reuse the bones of a previous run
     if cache and Path(cache).exists():
-        bones_all, motions_all, corr_all = pickle.loads(Path(cache).read_bytes())
+        bones_all, motions_all, corr_all, limbs = pickle.loads(Path(cache).read_bytes())
     else:
-        corr_all = []
+        corr_all, limbs = [], {}
         for side in 'lr':
             log(f'superior {side}:')
-            bones, motions, corr = build_side(ctx, m, side, skin, log)
+            bones, motions, corr, limbs[side] = build_side(ctx, m, side, skin, log)
             motions_all += motions
             corr_all += corr
             for k, (V, F) in bones.items():
                 bones_all[f'{k}-{side}'] = (V, F)
         if cache:
-            Path(cache).write_bytes(pickle.dumps((bones_all, motions_all, corr_all)))
+            Path(cache).write_bytes(pickle.dumps((bones_all, motions_all, corr_all, limbs)))
     before = after = 0
     for sid, (V, F) in bones_all.items():
         b, nm = open_edges(V, F)
@@ -1246,6 +1534,7 @@ def build(ctx: Ctx, log=print) -> Patch:
     patch.update['scapula-l'] = {'source': 'Z-Anatomy (adaptat)'}
     patch.update['scapula-r'] = {'source': 'Z-Anatomy (adaptat)'}
     soft, _ = warp_soft(ctx, m, motions_all, corr_all, bones_all, skin, log)
+    soft.update(mirror_fixes(ctx, soft, limbs, bones_all, skin, log))
     patch.replace.update(soft)
     log(f'superior: bones {before} -> {after} triangles ({after - before:+d})')
     return patch

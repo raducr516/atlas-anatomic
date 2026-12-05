@@ -312,7 +312,9 @@ export function prepareCatalog(catalog) {
     const given = meta[key]?.levelLabels || [];
     const levelLabels = Array.from({ length: levels }, (_, index) => given[index] ||
       (key === 'muscular' ? 'Stratul ' + (index + 1) : 'Nivelul ' + (index + 1)));
-    catalog.systems[key] = { label: meta[key]?.label || systems[key].label, levels, levelLabels };
+    // defaultLevel: where the system opens; layers above it are shown only when the user steps up or searches
+    const defaultLevel = Math.min(levels, Number.isInteger(meta[key]?.defaultLevel) ? meta[key].defaultLevel : levels);
+    catalog.systems[key] = { label: meta[key]?.label || systems[key].label, levels, levelLabels, defaultLevel };
   }
   return catalog;
 }
