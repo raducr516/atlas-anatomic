@@ -10,7 +10,10 @@ PY=~/.venvs/atlas/bin/python; PYAO=~/.venvs/atlas-ao/bin/python
 cd $ROOT
 $PY scripts/asset_patch.py apply --src $SRC --out $STAGE \
     fix_female_skeleton_inferior fix_female_skeleton_superior fix_female_skeleton_axial
-cp $STAGE/{positions.bin,normals.bin,ao.bin,catalog.json} assets/female/
+# a doua etapă pornește de la corpul deja reparat: straturile tâmplei (același modul se aplică și pe corpul
+# masculin:  asset_patch.py apply --src assets --out <dir> fix_temple_layers, apoi bake_ao.py assets)
+$PY scripts/asset_patch.py apply --src $STAGE --out $STAGE-tampla fix_temple_layers
+cp $STAGE-tampla/{positions.bin,normals.bin,ao.bin,catalog.json} assets/female/
 $PY scripts/translate_names.py assets/catalog.json assets/female/catalog.json
 $PY scripts/annotate_layers.py assets assets/female
 $PY scripts/fix_female_brain_sides.py assets/female assets      # after annotate: it swaps regions with the geometry
